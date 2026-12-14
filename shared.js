@@ -1,0 +1,459 @@
+/* Lógica compartida de GABMIND: pomodoro único, repaso espaciado, Mindi, lectura de archivos, IA y logros. */
+var GMX = (function () {
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function clamp(v) { return Math.max(0, Math.min(100, v)); }
+  var DAY = 86400000, MIN = 60000;
+
+  /* ---------- Pomodoro (uno solo para toda la app; sigue corriendo aunque cierres la página) ---------- */
+  var POMO0 = { work: 25, short: 5, long: 15, every: 4, phase: "work", running: false, endAt: 0, left: 1500, sessions: 0, day: "", sound: true };
+  function pomo() { var p = GM.get("pomo", POMO0); if (p.day !== GM.today()) { p = GM.clone(p); p.sessions = 0; p.day = GM.today(); } return p; }
+  function phaseLen(p, ph) { return (ph === "work" ? p.work : ph === "short" ? p.short : p.long) * 60; }
+  function pomoLeft(p) { return p.running ? Math.max(0, Math.round((p.endAt - Date.now()) / 1000)) : p.left; }
+  function beep() { try { var C = window.AudioContext || window.webkitAudioContext; var ctx = new C(); [0, .25, .5].forEach(function (t, k) { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = [660, 880, 990][k]; g.gain.setValueAtTime(.0001, ctx.currentTime + t); g.gain.exponentialRampToValueAtTime(.2, ctx.currentTime + t + .02); g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t + .22); o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + .25); }); } catch (e) {} }
+  var pomoMsg = "";
+  function pomoAdvance(p, viaSkip) {
+    var msg;
+    if (p.phase === "work") {
+      p.sessions = (p.day === GM.today() ? p.sessions : 0) + 1; p.day = GM.today();
+      var isLong = p.sessions % p.every === 0;
+      if (!viaSkip) { GM.log({ min: p.work, pomos: 1 }); GM.earn(15, 20); }
+      p.phase = isLong ? "long" : "short";
+      msg = viaSkip ? "Sesión saltada (no suma minutos)." : (isLong ? "¡" + p.sessions + " sesiones! Te ganaste un descanso largo. +15 neuronitas." : "¡Sesión completada! +15 neuronitas para Mindi. Hora de descansar.");
+    } else { p.phase = "work"; msg = "Descanso terminado. ¿Otra sesión?"; }
+    p.running = false; p.left = phaseLen(p, p.phase); p.endAt = 0;
+    pomoMsg = msg; return msg;
+  }
+  var P = {
+    state: pomo, left: pomoLeft, len: phaseLen, clock: function (s) { return pad(Math.floor(s / 60)) + ":" + pad(s % 60); },
+    msg: function () { return pomoMsg; }, clearMsg: function () { pomoMsg = ""; },
+    toggle: function () { var p = pomo(); if (p.running) { p.left = pomoLeft(p); p.running = false; p.endAt = 0; } else { if (p.left <= 0) p.left = phaseLen(p, p.phase); p.running = true; p.endAt = Date.now() + p.left * 1000; pomoMsg = ""; } GM.put("pomo", p); },
+    reset: function () { var p = pomo(); p.running = false; p.endAt = 0; p.left = phaseLen(p, p.phase); GM.put("pomo", p); },
+    skip: function () { var p = pomo(); pomoAdvance(p, true); GM.put("pomo", p); },
+    setPhase: function (ph) { var p = pomo(); if (p.running) return; p.phase = ph; p.left = phaseLen(p, ph); GM.put("pomo", p); },
+    set: function (k, v) { var p = pomo(); p[k] = v; if (!p.running) p.left = phaseLen(p, p.phase); GM.put("pomo", p); },
+    tick: function () { var p = GM.get("pomo", null); if (!p || !p.running) return null; if (Date.now() >= p.endAt) { p = GM.clone(p); var m = pomoAdvance(p, false); if (p.sound !== false) beep(); GM.put("pomo", p); return m; } return null; },
+    working: function () { var p = GM.get("pomo", null); return !!(p && p.running && p.phase === "work"); }
+  };
+
+  /* ---------- Repaso espaciado ---------- */
+  // Otra vez: 1 min · Difícil: 1 min · La sabía: 10 min (luego días) · Fácil: 4 días (o más)
+  function srsAll() { return GM.get("srs", {}); }
+  function card(id) { return srsAll()[id] || null; }
+  function nextFor(c, k) {
+    var ivl = c ? (c.ivl || 0) : 0;
+    if (k === "again") return { ivl: 0, wait: MIN };
+    if (k === "hard") return ivl < 1 ? { ivl: 0, wait: MIN } : { ivl: Math.max(1, Math.round(ivl * 1.2)), wait: Math.max(1, Math.round(ivl * 1.2)) * DAY };
+    if (k === "good") return ivl < 1 ? { ivl: 1, wait: 10 * MIN } : { ivl: Math.round(ivl * 2.5), wait: Math.round(ivl * 2.5) * DAY };
+    return { ivl: Math.max(4, Math.round(ivl * 3.5)), wait: Math.max(4, Math.round(ivl * 3.5)) * DAY };
+  }
+  function waitTxt(ms) { if (ms < 60 * MIN) return Math.round(ms / MIN) + " min"; if (ms < DAY) return Math.round(ms / 3600000) + " h"; var d = Math.round(ms / DAY); return d === 1 ? "1 día" : d + " días"; }
+  var S = {
+    all: srsAll, card: card, waitTxt: waitTxt,
+    preview: function (id, k) { return waitTxt(nextFor(card(id), k).wait); },
+    grade: function (id, k, meta) {
+      var n = nextFor(card(id), k);
+      GM.patch("srs", {}, function (all) {
+        var c = all[id] || { n: 0, ok: 0, bad: 0 };
+        c.n = (c.n || 0) + 1; c.ivl = n.ivl; c.due = Date.now() + n.wait; c.last = k; c.at = Date.now();
+        if (k === "again" || k === "hard") { c.bad = (c.bad || 0) + 1; c.weak = true; } else { c.ok = (c.ok || 0) + 1; if (k === "easy" || (c.ivl || 0) >= 4) c.weak = false; }
+        if (meta) { c.tema = meta.tema; c.deck = meta.deck; }
+        all[id] = c;
+      });
+      GM.log({ preg: 1, ok: (k === "good" || k === "easy") ? 1 : 0 });
+      var r = { again: 1, hard: 2, good: 3, easy: 4 }[k] || 1; GM.earn(r, r);
+      return n;
+    },
+    fav: function (id) { GM.patch("srs", {}, function (all) { var c = all[id] || { n: 0, ok: 0, bad: 0 }; c.fav = !c.fav; c.favAt = Date.now(); all[id] = c; }); },
+    isDue: function (id) { var c = card(id); return !!c && c.n > 0 && (c.due || 0) <= Date.now(); }
+  };
+
+  /* ---------- Preguntas de todas las presentaciones ---------- */
+  function questions() {
+    var out = [];
+    GM.decks().forEach(function (dk) { (dk.preguntas || []).forEach(function (q) {
+      if (q.info) return; // preguntas que inventaba la IA antes: ya no se usan
+      var alts = q.alts || [], key = q.clave || "", ka = alts.filter(function (a) { return a.l === key; })[0];
+      out.push({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: key, exp: q.exp || "", diap: q.diap || 0, tema: q.tema || "General", deck: dk.id, deckName: dk.nombre });
+    }); });
+    (GM.get("propias", { items: [] }).items || []).forEach(function (q) {
+      var alts = q.alts || [], ka = alts.filter(function (x) { return x.l === q.clave; })[0];
+      out.push({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: q.clave || "", exp: q.exp || "", tema: q.tema || "Mis preguntas", deck: "", deckName: q.fuente || "Agregada por ti", mine: true });
+    });
+    return out;
+  }
+
+  /* ---------- Mindi: el tiempo pasa aunque la página esté cerrada ---------- */
+  function mindi() {
+    var m = GM.clone(GM.get("mindi", GM.mindiBase()));
+    var mins = Math.max(0, (Date.now() - (m.t || Date.now())) / MIN);
+    if (mins > 0.5) {
+      if (m.sleeping) { m.energy = clamp(m.energy + mins / 3); m.sat = clamp(m.sat - mins / 40); if (m.energy >= 100) m.sleeping = false; }
+      else { m.sat = clamp(m.sat - mins / 15); m.energy = clamp(m.energy - mins / 40); }
+      m.joy = clamp(m.joy - mins / (m.sat < 35 ? 12 : 30));
+    }
+    ["sat", "energy", "joy"].forEach(function (k) { m[k] = Math.round(m[k]); });
+    return m;
+  }
+  function mindiSave(fn) { var m = mindi(); fn(m); m.t = Date.now(); GM.put("mindi", m); }
+
+  /* ---------- Juegos: 30 minutos al día ---------- */
+  var LIMIT = 1800;
+  function gameSec() { var j = GM.get("juegos", {}); var v = j[GM.today()] || 0; try { v = Math.max(v, parseInt(localStorage.getItem("gm_juegos_" + GM.today()) || "0", 10) || 0); } catch (e) {} return v; }
+  var gameUnsaved = 0;
+  function gameAdd(s) {
+    var v = gameSec() + s;
+    try { localStorage.setItem("gm_juegos_" + GM.today(), String(v)); } catch (e) {}
+    gameUnsaved += s;
+    if (gameUnsaved >= 15 || v >= LIMIT) { gameUnsaved = 0; GM.patch("juegos", {}, function (j) { var t = GM.today(); Object.keys(j).forEach(function (k) { if (k < GM.today(new Date(Date.now() - 20 * DAY))) delete j[k]; }); j[t] = Math.max(j[t] || 0, v); }); }
+    return v;
+  }
+
+  /* ---------- Leer archivos ---------- */
+  function loadScript(src) { return new Promise(function (ok, bad) { var s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = function () { bad(new Error("No se pudo cargar " + src)); }; document.head.appendChild(s); }); }
+  function xmlText(xml) {
+    var doc = new DOMParser().parseFromString(xml, "application/xml"), paras = doc.getElementsByTagName("a:p"), out = [];
+    for (var i = 0; i < paras.length; i++) { var ts = paras[i].getElementsByTagName("a:t"), line = ""; for (var j = 0; j < ts.length; j++) line += ts[j].textContent; line = line.replace(/\s+/g, " ").trim(); if (line) out.push(line); }
+    return out.join("\n");
+  }
+  /* Imágenes: se achican a JPEG (máx. 1568 px) antes de mandarlas a la IA */
+  function shrink(blob) {
+    if (!window.createImageBitmap) return Promise.resolve(blob);
+    return createImageBitmap(blob).then(function (bm) {
+      var k = Math.min(1, 1280 / Math.max(bm.width, bm.height)), w = Math.max(1, Math.round(bm.width * k)), h = Math.max(1, Math.round(bm.height * k));
+      if (bm.width < 120 || bm.height < 60) return null; // íconos y viñetas
+      var c = document.createElement("canvas"); c.width = w; c.height = h; var g = c.getContext("2d"); g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, w, h); g.drawImage(bm, 0, 0, w, h);
+      return new Promise(function (ok) { c.toBlob(function (b) { ok(b); }, "image/jpeg", 0.85); });
+    }).catch(function () { return null; });
+  }
+  var IMG_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
+  function readPptx(file, onStep) {
+    return (window.JSZip ? Promise.resolve() : loadScript("lib/jszip.min.js")).then(function () { return JSZip.loadAsync(file).catch(function () { throw new Error("No pude abrir este archivo. Puede estar dañado o protegido con contraseña. Ábrelo en PowerPoint y guárdalo otra vez como .pptx, o expórtalo como PDF."); }); }).then(function (zip) {
+      var names = Object.keys(zip.files).filter(function (n) { return /^ppt\/slides\/slide\d+\.xml$/.test(n); })
+        .sort(function (a, b) { return parseInt(a.match(/\d+/)[0], 10) - parseInt(b.match(/\d+/)[0], 10); });
+      if (!names.length) throw new Error("No encontré diapositivas dentro del archivo.");
+      return Promise.all(names.map(function (n, i) {
+        var num = n.match(/\d+/)[0], notes = zip.file("ppt/notesSlides/notesSlide" + num + ".xml"), rels = zip.file("ppt/slides/_rels/slide" + num + ".xml.rels");
+        return Promise.all([zip.file(n).async("string"), notes ? notes.async("string") : Promise.resolve(""), rels ? rels.async("string") : Promise.resolve("")]).then(function (r) {
+          if (onStep) onStep(i + 1, names.length);
+          var t = xmlText(r[0]), nt = r[1] ? xmlText(r[1]).replace(/^\d+$/gm, "").trim() : "", media = [];
+          // solo las imágenes que de verdad aparecen en la diapositiva (r:embed)
+          var used = {}; (r[0].match(/r:embed="[^"]+"/g) || []).forEach(function (m) { used[m.slice(9, -1)] = true; });
+          (r[2].match(/<Relationship [^>]*>/g) || []).forEach(function (rel) {
+            var id = (rel.match(/Id="([^"]+)"/) || [])[1], tg = (rel.match(/Target="([^"]+)"/) || [])[1];
+            if (!id || !tg || !used[id] || !IMG_EXT.test(tg) || /TargetMode="External"/.test(rel)) return;
+            var path = tg.indexOf("../") === 0 ? "ppt/" + tg.slice(3) : (tg.charAt(0) === "/" ? tg.slice(1) : "ppt/slides/" + tg);
+            if (media.indexOf(path) < 0) media.push(path);
+          });
+          return { text: nt ? t + "\n[Notas] " + nt : t, media: media };
+        });
+      })).then(function (all) {
+        // una imagen repetida en muchas diapositivas es un logo o fondo de plantilla: no se lee
+        var cnt = {}; all.forEach(function (s) { s.media.forEach(function (m) { cnt[m] = (cnt[m] || 0) + 1; }); });
+        var slides = all.map(function (s) { return s.text; });
+        slides.imgs = all.map(function (s) {
+          return s.media.filter(function (m) { return !(cnt[m] >= 3 && cnt[m] >= all.length * 0.3); }).slice(0, 4).map(function (m) {
+            return function () { var f = zip.file(m); if (!f) return Promise.resolve(null); return f.async("blob").then(function (b) { return b.size < 12000 ? null : shrink(b); }); };
+          });
+        });
+        return slides;
+      });
+    });
+  }
+  function readPdf(file, onStep) {
+    var ready = window.pdfjsLib ? Promise.resolve() : loadScript("lib/pdf.min.js");
+    return ready.then(function () {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.js";
+      return file.arrayBuffer();
+    }).then(function (buf) { return pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise; }).then(function (pdf) {
+      var pages = [], imgs = [], n = pdf.numPages, i = 0;
+      function render(num) {
+        return function () {
+          return pdf.getPage(num).then(function (pg) {
+            var v1 = pg.getViewport({ scale: 1 }), k = Math.min(2, 1280 / Math.max(v1.width, v1.height)), vp = pg.getViewport({ scale: k });
+            var c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            var g = c.getContext("2d"); g.fillStyle = "#FFFFFF"; g.fillRect(0, 0, c.width, c.height);
+            return pg.render({ canvasContext: g, viewport: vp }).promise.then(function () { return new Promise(function (ok) { c.toBlob(function (b) { ok(b); }, "image/jpeg", 0.85); }); });
+          }).catch(function () { return null; });
+        };
+      }
+      function next() {
+        i++; if (i > n) { pages.imgs = imgs; return Promise.resolve(pages); }
+        var num = i;
+        return pdf.getPage(num).then(function (pg) { return Promise.all([pg.getTextContent(), pg.getOperatorList().catch(function () { return null; })]); }).then(function (r) {
+          var tc = r[0], ops = r[1], lines = [], last = null, line = "";
+          tc.items.forEach(function (it) { var y = it.transform ? Math.round(it.transform[5]) : 0; if (last !== null && Math.abs(y - last) > 2) { if (line.trim()) lines.push(line.trim()); line = ""; } line += it.str + (it.hasEOL ? " " : ""); last = y; });
+          if (line.trim()) lines.push(line.trim());
+          var txt = lines.join("\n").replace(/[ \t]+/g, " ");
+          var hasImg = false;
+          if (ops && pdfjsLib.OPS) { var O = pdfjsLib.OPS; hasImg = ops.fnArray.some(function (f) { return f === O.paintImageXObject || f === O.paintJpegXObject || f === O.paintInlineImageXObject; }); }
+          pages.push(txt);
+          // página con foto o escaneada: se manda la página entera como imagen
+          imgs.push(hasImg || txt.trim().length < 40 ? [render(num)] : []);
+          if (onStep) onStep(num, n); return next();
+        });
+      }
+      return next();
+    });
+  }
+  /* Ultra resumen de un tema: lo mínimo que hay que saber, solo con lo que dicen las diapositivas */
+  function makeSummary(dk, t) {
+    var prompt = RULES + "\n\nTarea: escribe un ULTRA RESUMEN del tema «" + t.titulo + "» para repasar en 1 minuto antes del examen SERUMS.\n" +
+      "Devuelve: {\"idea\":string,\"puntos\":[string],\"clave\":string,\"recuerda\":string}\n" +
+      "- \"idea\": la idea central en UNA frase corta (máx. 25 palabras).\n" +
+      "- \"puntos\": de 3 a 6 puntos, cada uno de máx. 18 palabras, telegráficos. Conserva cifras, leyes, criterios, clasificaciones y definiciones exactas del texto.\n" +
+      "- \"clave\": lo más probable que pregunten en el examen sobre este tema (máx. 25 palabras).\n" +
+      "- \"recuerda\": una regla o sigla para memorizar SOLO si sale directo del contenido; si no, \"\".\n" +
+      "- Nada que no esté en las diapositivas.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
+    return ask(prompt, { modelTier: "default" }).then(function (r) {
+      function s(v, n) { return String(v == null ? "" : v).trim().slice(0, n); }
+      if (!r || !r.idea) throw new Error("La IA no devolvió el resumen. Inténtalo de nuevo.");
+      return { id: GM.uid(), titulo: t.titulo, desde: t.desde, hasta: t.hasta, idea: s(r.idea, 300), puntos: (r.puntos || []).slice(0, 6).map(function (x) { return s(x, 220); }).filter(Boolean), clave: s(r.clave, 300), recuerda: s(r.recuerda, 200), creado: Date.now() };
+    });
+  }
+  /* Crea solos los ultra resúmenes de todas las presentaciones (organiza en temas si hace falta) */
+  var resRun = false, resMsg = "", resFail = {};
+  function sumKey(t) { return t.desde + "-" + t.hasta + "-" + t.titulo; }
+  function autoSummaries() {
+    if (resRun) return;
+    var dk = GM.decks().filter(function (d) {
+      if (resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
+      if (!d.analisis) return true;
+      var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; });
+      return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
+    })[0];
+    if (!dk) { if (resMsg) { resMsg = ""; if (window.DC) DC.refresh(); } autoFlash(); return; }
+    resRun = true;
+    function msg(m) { resMsg = m; if (window.DC) DC.refresh(); }
+    var start = dk.analisis ? Promise.resolve(dk.analisis) : (msg("Organizando «" + dk.nombre + "» en temas…"), analyze(dk).then(function (an) { var d2 = GM.deck(dk.id); if (!d2) throw new Error("x"); d2 = GM.clone(d2); if (!d2.analisis) { d2.analisis = an; GM.putDeck(d2); } return d2.analisis; }));
+    start.then(function (an) {
+      var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; });
+      var todo = an.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
+      msg("Creando los ultra resúmenes de «" + dk.nombre + "»: 0 de " + todo.length + "…");
+      function worker() {
+        if (stop || i >= todo.length) return Promise.resolve();
+        var t = todo[i++];
+        return makeSummary(GM.deck(dk.id), t).then(function (r) {
+          var d2 = GM.deck(dk.id); if (!d2) { stop = true; return; } d2 = GM.clone(d2);
+          d2.resumenes = (d2.resumenes || []).filter(function (x) { return sumKey(x) !== sumKey(r); }).concat([r]); GM.putDeck(d2);
+          done++; msg("Creando los ultra resúmenes de «" + dk.nombre + "»: " + done + " de " + todo.length + "…");
+        }, function (e) { if (e && (e.code === "not_granted" || e.code === "no_ai" || e.code === "rate_limited")) stop = true; }).then(worker);
+      }
+      return Promise.all([worker(), worker(), worker()]).then(function () { if (done < todo.length) resFail[dk.id] = true; if (done) GM.earn(2 * done, 2 * done); });
+    }).catch(function () { resFail[dk.id] = true; }).then(function () { resRun = false; resMsg = ""; if (window.DC) DC.refresh(); autoSummaries(); });
+  }
+  /* Flash cards: un dato preciso por tarjeta, solo de las diapositivas */
+  function makeFlash(dk, t) {
+    var prompt = RULES + "\n\nTarea: crea FLASH CARDS del tema «" + t.titulo + "» para memorizar para el examen SERUMS.\n" +
+      "Devuelve: {\"cards\":[{\"f\":string,\"b\":string}]}\n" +
+      "- Entre 4 y 10 tarjetas, según cuánto contenido haya. Cada tarjeta trata UN solo dato preciso (una definición, cifra, ley, criterio, clasificación, fármaco/dosis, signo).\n" +
+      "- \"f\" (frente): pregunta o término corto y concreto, máx. 14 palabras. Nada de preguntas vagas como «¿Qué es importante de…?».\n" +
+      "- \"b\" (reverso): respuesta concisa, máx. 22 palabras, con el dato exacto del texto.\n" +
+      "- Sin tarjetas repetidas. Nada que no esté en las diapositivas.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
+    return ask(prompt, { modelTier: "default" }).then(function (r) {
+      var cards = (r && r.cards || []).filter(function (c) { return c && c.f && c.b; }).slice(0, 10).map(function (c) { return { id: GM.uid(), tema: sumKey(t), titulo: t.titulo, f: String(c.f).trim().slice(0, 200), b: String(c.b).trim().slice(0, 300) }; });
+      if (!cards.length) throw new Error("No salieron tarjetas de este tema.");
+      return cards;
+    });
+  }
+  var flRun = false, flMsg = "", flFail = {};
+  function autoFlash() {
+    if (flRun || resRun) return;
+    var dk = GM.decks().filter(function (d) {
+      if (flFail[d.id] || !d.analisis) return false;
+      var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; });
+      return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
+    })[0];
+    if (!dk) { if (flMsg) { flMsg = ""; if (window.DC) DC.refresh(); } return; }
+    flRun = true;
+    function msg(m) { flMsg = m; if (window.DC) DC.refresh(); }
+    var have = {}; (dk.flash || []).forEach(function (c) { have[c.tema] = true; });
+    var todo = dk.analisis.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
+    msg("Creando flash cards de «" + dk.nombre + "»: 0 de " + todo.length + " temas…");
+    function worker() {
+      if (stop || i >= todo.length) return Promise.resolve();
+      var t = todo[i++];
+      return makeFlash(GM.deck(dk.id), t).then(function (cards) {
+        var d2 = GM.deck(dk.id); if (!d2) { stop = true; return; } d2 = GM.clone(d2);
+        d2.flash = (d2.flash || []).filter(function (c) { return c.tema !== sumKey(t); }).concat(cards); GM.putDeck(d2);
+        done++; msg("Creando flash cards de «" + dk.nombre + "»: " + done + " de " + todo.length + " temas…");
+      }, function (e) { if (e && (e.code === "not_granted" || e.code === "no_ai" || e.code === "rate_limited")) stop = true; }).then(worker);
+    }
+    Promise.all([worker(), worker(), worker()]).then(function () { if (done < todo.length) flFail[dk.id] = true; }).catch(function () { flFail[dk.id] = true; })
+      .then(function () { flRun = false; flMsg = ""; if (window.DC) DC.refresh(); autoFlash(); });
+  }
+  /* Busca SOLO las preguntas con alternativas que ya están en las diapositivas (no crea preguntas) */
+  function extractQuestions(dk, onStep) {
+    var groups = [], cur = [], size = 0;
+    dk.slides.forEach(function (t, i) { t = (t || "").trim(); if (!t) return; var line = "[Diapositiva " + (i + 1) + "]\n" + t; if (size + line.length > 24000 && cur.length) { groups.push(cur); cur = []; size = 0; } cur.push(line); size += line.length; });
+    if (cur.length) groups.push(cur);
+    var found = [], seen = {}, idx = 0, done = 0, err = null;
+    function norm(x) { return String(x).toLowerCase().replace(/[^a-záéíóúñü0-9]/g, ""); }
+    function one(g) {
+      var prompt = "Eres el asistente de GABMIND (examen SERUMS, Perú). Abajo está el texto de unas diapositivas de clase (las líneas [Texto de imagen] vienen de fotos de la diapositiva).\n" +
+        "Tarea: COPIA las preguntas de opción múltiple que YA ESTÁN escritas en estas diapositivas, con sus alternativas.\n" +
+        "Reglas estrictas:\n- NO crees, inventes, completes ni reformules preguntas. Si una diapositiva no trae una pregunta con alternativas, no devuelvas nada de ella.\n" +
+        "- Copia el enunciado y cada alternativa tal cual (puedes corregir solo espacios o saltos de línea rotos).\n" +
+        "- Solo preguntas con 2 o más alternativas (a, b, c, d, e o 1, 2, 3…). Usa letras minúsculas a, b, c… en el orden en que aparecen.\n" +
+        "- \"clave\": la letra correcta SOLO si la diapositiva la indica (por ejemplo «Rpta: c», «Respuesta: B», «Clave: d», una alternativa marcada o señalada como correcta). Si no se indica, deja \"\". No la deduzcas.\n" +
+        "- \"explicacion\": solo si la diapositiva trae una explicación o sustento de la respuesta; si no, \"\".\n" +
+        "- \"tema\": 1 a 4 palabras del tema de la pregunta.\n" +
+        "Responde SOLO JSON: {\"preguntas\":[{\"diap\":number,\"p\":string,\"alts\":[{\"l\":string,\"t\":string}],\"clave\":string,\"explicacion\":string,\"tema\":string}]}. Si no hay ninguna, {\"preguntas\":[]}.\n\n" + g.join("\n\n");
+      return ask(prompt, { modelTier: "default" }).then(function (r) {
+        (r && r.preguntas || []).forEach(function (q) {
+          if (!q || !q.p || !q.alts || q.alts.length < 2) return;
+          var alts = q.alts.slice(0, 8).map(function (a, i) { return { l: "abcdefgh".charAt(i), t: String(a && a.t != null ? a.t : a).slice(0, 400) }; }).filter(function (a) { return a.t.trim(); });
+          if (alts.length < 2) return;
+          var k = norm(q.p) + "|" + alts.map(function (a) { return norm(a.t); }).join("|"); if (seen[k]) return; seen[k] = true;
+          var origL = q.alts.map(function (a) { return String(a && a.l || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }), cl = String(q.clave || "").toLowerCase().replace(/[^a-z0-9]/g, ""), pos = origL.indexOf(cl);
+          if (pos < 0 && /^[a-h]$/.test(cl)) pos = "abcdefgh".indexOf(cl);
+          found.push({ id: GM.uid(), diap: parseInt(q.diap, 10) || 0, p: String(q.p).slice(0, 1200), alts: alts, clave: pos >= 0 && pos < alts.length ? alts[pos].l : "", exp: String(q.explicacion || "").slice(0, 800), tema: String(q.tema || "General").slice(0, 60) });
+        });
+      });
+    }
+    function worker() { if (err || idx >= groups.length) return Promise.resolve(); var g = groups[idx++]; return one(g).catch(function (e) { err = e; }).then(function () { done++; if (onStep) onStep(done, groups.length); return worker(); }); }
+    if (!groups.length) return Promise.resolve([]);
+    if (onStep) onStep(0, groups.length);
+    var first = groups[idx++];
+    return one(first).catch(function (e) { err = e; }).then(function () { done++; if (onStep) onStep(done, groups.length); if (!err) return Promise.all([worker(), worker(), worker()]); }).then(function () {
+      if (err && !found.length) throw err;
+      found.sort(function (a, b) { return a.diap - b.diap; });
+      return found;
+    });
+  }
+  /* Lee con IA el texto de las imágenes de cada diapositiva y decide si sirve para estudiar */
+  function readImages(slides, onStep) {
+    var imgs = slides.imgs || [], todo = [];
+    imgs.forEach(function (list, k) { if (list && list.length) todo.push(k); });
+    var out = [];
+    if (!todo.length) return Promise.resolve({ slides: slides.slice(), imagenes: out, fallo: "" });
+    var copy = slides.slice(), idx = 0, fallo = "", pendFinal = [];
+    return GM.sample().then(function (sample) {
+      if (!sample) { fallo = "no_ai"; return; }
+      return (sample.limits ? sample.limits().catch(function () { return {}; }) : Promise.resolve({})).then(function (lim) {
+        if (lim && lim.images === false) { fallo = "no_img"; return; }
+        var done = 0;
+        function one(k, intento) {
+          return Promise.all(imgs[k].map(function (f) { return f(); })).then(function (blobs) {
+            blobs = blobs.filter(Boolean);
+            if (!blobs.length) return;
+            var prompt = "Eres el asistente de estudio de GABMIND (examen SERUMS, Perú). Te paso " + (blobs.length === 1 ? "una imagen" : blobs.length + " imágenes") + " de la diapositiva " + (k + 1) + " de una clase.\n" +
+              "Texto que ya tiene la diapositiva (puede estar vacío):\n«" + String(copy[k] || "").slice(0, 1500) + "»\n\n" +
+              "1) Transcribe TODO el texto legible de las imágenes, tal cual, en orden de lectura (si es una tabla, fila por fila con « | »; si es un esquema, cada recuadro en una línea con flechas «→»). No inventes ni completes lo que no se lee.\n" +
+              "2) Decide si ese contenido sirve para estudiar (definiciones, datos, cifras, leyes, clasificaciones, tablas, esquemas) o si es decorativo (foto sin texto, logo, portada, imagen ilustrativa).\n" +
+              "Responde SOLO JSON: {\"texto\":string,\"tipo\":\"texto\"|\"tabla\"|\"esquema\"|\"foto\"|\"logo\"|\"decorativa\",\"importante\":boolean,\"motivo\":string (máx. 15 palabras)}";
+            return sample.json(prompt, { images: blobs, modelTier: "quick" }).then(function (r) {
+              var t = String((r && r.texto) || "").trim().slice(0, 4000), imp = !!(r && r.importante) && t.length > 0;
+              out.push({ n: k + 1, texto: t, tipo: String((r && r.tipo) || "").slice(0, 20), importante: imp, motivo: String((r && r.motivo) || "").slice(0, 160) });
+              if (imp) copy[k] = (copy[k] ? copy[k] + "\n" : "") + "[Texto de imagen] " + t;
+            }).catch(function (e) {
+              if (e && e.code === "rate_limited" && intento < 2) return new Promise(function (ok) { setTimeout(ok, 4000 * (intento + 1)); }).then(function () { return one(k, intento + 1); });
+              if (e && (e.code === "not_granted" || e.code === "rate_limited")) { fallo = e.code; failed.push(k + 1); return; }
+              out.push({ n: k + 1, texto: "", tipo: "", importante: false, motivo: "No se pudo leer esta imagen.", error: true });
+            });
+          }).then(function () { done++; if (onStep) onStep(done, todo.length); });
+        }
+        var failed = [];
+        // 4 diapositivas a la vez; la primera sola para que el permiso de la IA se pida una sola vez
+        function worker() { if (fallo || idx >= todo.length) return Promise.resolve(); var k = todo[idx++]; return one(k, 0).then(worker); }
+        if (onStep) onStep(0, todo.length);
+        var first = todo[idx++];
+        return one(first, 0).then(function () { if (fallo) return; return Promise.all([worker(), worker(), worker(), worker()]); }).then(function () {
+          if (fallo) failed = failed.concat(todo.slice(idx).map(function (k) { return k + 1; }));
+          pendFinal = failed.sort(function (a, b) { return a - b; });
+        });
+      });
+    }).catch(function () { fallo = fallo || "no_ai"; }).then(function () {
+      out.sort(function (a, b) { return a.n - b.n; });
+      if (fallo && !pendFinal.length) pendFinal = todo.slice(Math.max(0, idx - 1)).map(function (k) { return k + 1; });
+      return { slides: copy, imagenes: out, fallo: fallo, pendientes: fallo ? pendFinal : [] };
+    });
+  }
+  function readFile(file, onStep) {
+    var name = file.name || "archivo", ext = (name.split(".").pop() || "").toLowerCase();
+    if (ext === "pptx") return readPptx(file, onStep);
+    if (ext === "pdf") return readPdf(file, onStep);
+    if (ext === "txt" || ext === "md") return file.text().then(function (t) { return t.split(/\n\s*\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean); });
+    if (ext === "ppt") return Promise.reject(new Error("Los archivos .ppt antiguos no se pueden leer en el navegador. Ábrelo en PowerPoint y guárdalo como .pptx o como PDF, y súbelo de nuevo."));
+    return Promise.reject(new Error("Formato no admitido. Sube un PPTX o un PDF."));
+  }
+
+  /* ---------- IA ---------- */
+  function slidesBlock(dk, from, to) {
+    var out = [], total = 0;
+    for (var i = from; i <= to && i <= dk.slides.length; i++) { var t = (dk.slides[i - 1] || "").trim(); if (!t) continue; var line = "[Diapositiva " + i + "]\n" + t; total += line.length; if (total > 60000) break; out.push(line); }
+    return out.join("\n\n");
+  }
+  function ask(prompt, opts) {
+    return GM.sample().then(function (sample) {
+      if (!sample) { var e = new Error("La inteligencia artificial no está disponible aquí. Abre GABMIND desde su link de Claude para usarla."); e.code = "no_ai"; throw e; }
+      return sample.json(prompt, Object.assign({ modelTier: "default" }, opts || {}));
+    }).catch(function (e) {
+      if (e && e.code === "not_granted") { var x = new Error("No diste permiso para usar la IA. Vuelve a tocar el botón y acepta el permiso."); x.code = e.code; throw x; }
+      if (e && e.code === "rate_limited") { var y = new Error("La IA está ocupada. Espera un minuto y vuelve a intentarlo."); y.code = e.code; throw y; }
+      throw e;
+    });
+  }
+  var RULES = "Eres el asistente de estudio de GABMIND, una app para preparar el examen SERUMS (Perú). Trabajas SOLO con el texto de las diapositivas que te paso: no inventes datos, cifras, fechas ni leyes que no estén en ese texto. Si algo no está claro en el texto, no lo agregues. Escribe en español de Perú, claro y breve. Responde ÚNICAMENTE con JSON válido, sin texto antes ni después.";
+  function analyze(dk) {
+    var empty = []; dk.slides.forEach(function (t, i) { if (!(t || "").trim()) empty.push(i + 1); });
+    var prompt = RULES + "\n\nTarea: organiza esta presentación en temas principales para hacer hojas de estudio A4. Cada tema agrupa diapositivas consecutivas.\nDevuelve: {\"temas\":[{\"titulo\":string,\"subtemas\":[string],\"desde\":number,\"hasta\":number}],\"advertencias\":[string]}.\n- Entre 1 y 12 temas, en el orden de la presentación, cubriendo todas las diapositivas con texto.\n- 2 a 6 subtemas cortos por tema.\n- En advertencias, menciona solo problemas reales (por ejemplo: texto cortado, diapositivas que parecen tablas o imágenes sin texto).\n\nPresentación: " + dk.nombre + " (" + dk.slides.length + " diapositivas)\n\n" + slidesBlock(dk, 1, dk.slides.length);
+    return ask(prompt).then(function (r) {
+      var temas = (r && r.temas || []).filter(function (t) { return t && t.titulo; }).map(function (t) {
+        var a = Math.max(1, parseInt(t.desde, 10) || 1), b = Math.min(dk.slides.length, parseInt(t.hasta, 10) || a);
+        return { titulo: String(t.titulo).slice(0, 120), subtemas: (t.subtemas || []).map(function (s) { return String(s).slice(0, 80); }).slice(0, 8), desde: a, hasta: Math.max(a, b) };
+      });
+      if (!temas.length) throw new Error("La IA no encontró temas en esta presentación. Revisa que tenga texto.");
+      var adv = (r.advertencias || []).map(String).slice(0, 5);
+      if (empty.length) adv.unshift("Las diapositivas " + empty.join(", ") + " no tienen texto ni imágenes con texto. GABMIND no puede usarlas.");
+      var deco = (dk.imagenes || []).filter(function (x) { return !x.importante && !x.error; }).map(function (x) { return x.n; });
+      if (deco.length) adv.push("Imágenes que no aportan para estudiar (fotos o decoración), no se usaron: diapositiva" + (deco.length > 1 ? "s " : " ") + deco.join(", ") + ".");
+      return { temas: temas, advertencias: adv, at: Date.now() };
+    });
+  }
+  function makeSheet(dk, temas, n, total) {
+    var from = temas[0].desde, to = temas[temas.length - 1].hasta;
+    var titulos = temas.map(function (t) { return t.titulo + (t.subtemas.length ? " (" + t.subtemas.join("; ") + ")" : ""); }).join(" | ");
+    var prompt = RULES + "\n\nTarea: crea UNA hoja de estudio A4 (infografía para repasar) sobre: " + titulos + ".\nElige el estilo con criterio:\n- \"mnemo\": si el contenido es una secuencia o lista que se debe recitar en orden (pasos, criterios, siglas). Incluye una palabra o sigla mnemotécnica cuyas letras salgan del contenido.\n- \"apuntes\": si es teoría larga o conceptual.\n- \"ilustrado\": si hay conceptos, fechas, cifras y clasificaciones.\nDevuelve: {\"estilo\":\"ilustrado|mnemo|apuntes\",\"titulo\":string,\"subtitulo\":string,\"area\":string,\"bloques\":[{\"titulo\":string,\"texto\":string,\"puntos\":[string],\"cifra\":string,\"cifra_detalle\":string}],\"mnemo\":{\"palabra\":string,\"letras\":[{\"letra\":string,\"titulo\":string,\"detalle\":string}]} o null,\"ojo\":string,\"truco\":string,\"repaso\":[{\"p\":string,\"r\":string}]}\nReglas:\n- 3 a 6 bloques; \"cifra\" solo si hay un número, año o dato clave en el texto (si no, cadena vacía).\n- \"ojo\": lo más preguntable para el examen. \"truco\": una forma de recordar, sin inventar datos.\n- \"repaso\": 3 preguntas cortas con su respuesta corta.\n- Todo debe poder comprobarse en las diapositivas.\n\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "» (hoja " + n + " de " + total + "):\n\n" + slidesBlock(dk, from, to);
+    return ask(prompt, { modelTier: "default" }).then(function (r) {
+      if (!r || !r.titulo) throw new Error("La IA no devolvió la hoja. Inténtalo de nuevo.");
+      var est = ["ilustrado", "mnemo", "apuntes"].indexOf(r.estilo) >= 0 ? r.estilo : "ilustrado";
+      function s(v, n) { return String(v == null ? "" : v).slice(0, n || 400); }
+      var info = {
+        id: GM.uid(), estilo: est, titulo: s(r.titulo, 120), subtitulo: s(r.subtitulo, 160), area: s(r.area, 60), desde: from, hasta: to, creado: Date.now(),
+        bloques: (r.bloques || []).slice(0, 6).map(function (b) { return { titulo: s(b.titulo, 80), texto: s(b.texto, 500), puntos: (b.puntos || []).slice(0, 7).map(function (x) { return s(x, 160); }), cifra: s(b.cifra, 24), cifra_detalle: s(b.cifra_detalle, 120) }; }),
+        mnemo: r.mnemo && r.mnemo.letras && r.mnemo.letras.length ? { palabra: s(r.mnemo.palabra, 20), letras: r.mnemo.letras.slice(0, 9).map(function (l) { return { letra: s(l.letra, 3), titulo: s(l.titulo, 60), detalle: s(l.detalle, 220) }; }) } : null,
+        ojo: s(r.ojo, 300), truco: s(r.truco, 300),
+        repaso: (r.repaso || []).slice(0, 4).map(function (q) { return { p: s(q.p, 200), r: s(q.r, 160) }; })
+      };
+      return { info: info, preguntas: [] };
+    });
+  }
+  function makeMap(dk, from, to, titulo) {
+    var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to);
+    return ask(prompt).then(function (r) {
+      if (!r || !r.centro || !r.ramas) throw new Error("La IA no devolvió el mapa. Inténtalo de nuevo.");
+      return { centro: String(r.centro).slice(0, 60), ramas: r.ramas.slice(0, 6).map(function (b) { return { titulo: String(b.titulo || "").slice(0, 60), hijos: (b.hijos || []).slice(0, 5).map(function (h) { return String(h).slice(0, 70); }) }; }) };
+    });
+  }
+
+  /* ---------- Logros ---------- */
+  function streak() {
+    var s = GM.get("stats", { dias: {} }).dias || {}, n = 0, d = new Date();
+    var studied = function (t) { var x = s[t]; return x && ((x.min || 0) > 0 || (x.preg || 0) > 0); };
+    if (!studied(GM.today(d))) d = new Date(d.getTime() - DAY);
+    while (studied(GM.today(d))) { n++; d = new Date(d.getTime() - DAY); }
+    return n;
+  }
+  function totals() {
+    var s = GM.get("stats", { dias: {} }).dias || {}, t = { min: 0, pomos: 0, preg: 0, ok: 0, dias: 0 };
+    Object.keys(s).forEach(function (k) { var x = s[k]; t.min += x.min || 0; t.pomos += x.pomos || 0; t.preg += x.preg || 0; t.ok += x.ok || 0; if ((x.min || 0) > 0 || (x.preg || 0) > 0) t.dias++; });
+    var decks = GM.decks(); t.ppts = decks.length; t.infos = 0; t.mapas = 0; decks.forEach(function (d) { t.infos += (d.infos || []).length; t.mapas += (d.mapas || []).length; });
+    t.mapas += (GM.get("mapas", { items: [] }).items || []).length;
+    t.tareas = (GM.get("tareas", { items: [] }).items || []).filter(function (x) { return x.done; }).length;
+    t.racha = streak(); t.mindi = GM.get("mindi", GM.mindiBase());
+    return t;
+  }
+
+  return { P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
+    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () { return { run: flRun, msg: flMsg }; }, sumKey: sumKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
+})();
