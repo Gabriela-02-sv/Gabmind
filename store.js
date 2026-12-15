@@ -39,6 +39,19 @@ var GM = (function () {
         Object.keys(d).forEach(sbWrite); Object.keys(decks).forEach(function (k) { sbWrite("deck_" + k); });
       }
       finish("nube");
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState !== "visible") return;
+        C.sb.from("datos").select("k,v").then(function (r2) {
+          if (r2.error || !r2.data || !r2.data.length) return;
+          var nd = {}, nk = {};
+          r2.data.forEach(function (row) { if (row.k.indexOf("deck_") === 0) nk[row.k.slice(5)] = row.v; else nd[row.k] = row.v; });
+          Object.keys(writing).forEach(function (k) { if (writing[k]) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; } });
+          if (JSON.stringify(nd) === JSON.stringify(d) && JSON.stringify(nk) === JSON.stringify(decks)) return;
+          d = nd; decks = nk; lsKeys().forEach(function (k) { lsSet(k, undefined); });
+          Object.keys(d).forEach(function (k) { lsSet(k, d[k]); }); Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); });
+          DC.refresh();
+        });
+      });
     }, function (e) { console.error(e); finish("local"); });
   }
 
@@ -54,12 +67,81 @@ var GM = (function () {
       .then(function () { writing[k] = false; if (again[k]) { again[k] = false; writeDb(k); } DC.refresh(); });
   }
 
-  function put(k, v) { ingest(k, v); lsSet(k, v); writeDb(k); DC.refresh(); listeners.forEach(function (f) { f(k); }); }
+  /* ---- Puente: la versión de Claude usa el Supabase de Gabi a través de su conector ---- */
+  var SUPA = { project: "poaerysnwvfndcpuhgtz", user: "8d7cc97a-5c94-4175-ab9b-2c8a87a40a00", server: "Supabase" };
+  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false;
+  function lit(str) { var tag; do { tag = "gm" + Math.random().toString(36).slice(2, 10); } while (str.indexOf("$" + tag + "$") >= 0); return "$" + tag + "$" + str + "$" + tag + "$"; }
+  function mcpSql(q) {
+    return window.claude.use("mcp").then(function (m) {
+      if (!m) throw new Error("sin mcp");
+      return m.callTool(SUPA.server, "execute_sql", { project_id: SUPA.project, query: q });
+    }).then(function (res) {
+      var p = res && res.payload !== undefined ? res.payload : res, txt;
+      if (typeof p === "string") txt = p;
+      else if (p && typeof p.result === "string") txt = p.result;
+      else if (p && Array.isArray(p.content)) txt = p.content.map(function (c) { return c.text || ""; }).join("");
+      else if (Array.isArray(p)) return p;
+      else txt = JSON.stringify(p);
+      var m2 = /<untrusted-data-[^>]*>\s*([\s\S]*?)\s*<\/untrusted-data/.exec(txt);
+      var body = m2 ? m2[1] : txt;
+      try { return JSON.parse(body); } catch (e) { var i = body.indexOf("["), j = body.lastIndexOf("]"); return i >= 0 && j > i ? JSON.parse(body.slice(i, j + 1)) : []; }
+    });
+  }
+  function mcpWrite(k) {
+    if (!mcpOn) return;
+    if (mcpBusy[k]) { mcpAgain[k] = true; return; }
+    mcpBusy[k] = true;
+    var v = k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k];
+    var uid = "'" + SUPA.user + "'::uuid";
+    var q = v === undefined ? "delete from public.datos where user_id = " + uid + " and k = " + lit(k) + ";"
+      : "insert into public.datos (user_id, k, v, actualizado_en) values (" + uid + ", " + lit(k) + ", " + lit(JSON.stringify(v)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now();";
+    mcpSql(q).then(function () { GM.supaSave = Date.now(); GM.supaError = ""; }, function (e) { GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); })
+      .then(function () { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } });
+  }
+  function mcpPull(first) {
+    if (mcpPulling) return; mcpPulling = true;
+    return mcpSql("select k, v from public.datos where user_id = '" + SUPA.user + "'::uuid;").then(function (rows) {
+      mcpPulling = false;
+      if (!Array.isArray(rows)) throw new Error("respuesta rara");
+      var wasOn = mcpOn; mcpOn = true; GM.supa = true;
+      if (rows.length) {
+        var nd = {}, nk = {};
+        rows.forEach(function (r) { if (r && r.k) { var v = typeof r.v === "string" ? JSON.parse(r.v) : r.v; if (r.k.indexOf("deck_") === 0) nk[r.k.slice(5)] = v; else nd[r.k] = v; } });
+        if (first) {
+          // primera unión: lo de esta versión manda (aquí está tu historial); después, manda Supabase
+          var firstMerge = !(d.supaSync && d.supaSync.unido);
+          Object.keys(d).forEach(function (k) { if (!(k in nd) || firstMerge) { nd[k] = d[k]; setTimeout(function () { mcpWrite(k); }, 0); } });
+          Object.keys(decks).forEach(function (k) { if (!(k in nk) || firstMerge) { nk[k] = decks[k]; setTimeout(function () { mcpWrite("deck_" + k); }, 0); } });
+          if (firstMerge) { nd.supaSync = { unido: Date.now() }; setTimeout(function () { mcpWrite("supaSync"); }, 0); }
+        }
+        var busy = Object.keys(mcpBusy).filter(function (k) { return mcpBusy[k]; });
+        busy.forEach(function (k) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; });
+        var changed = JSON.stringify(nd) !== JSON.stringify(d) || JSON.stringify(nk) !== JSON.stringify(decks);
+        if (changed) {
+          d = nd; decks = nk;
+          lsKeys().forEach(function (k) { lsSet(k, undefined); });
+          Object.keys(d).forEach(function (k) { lsSet(k, d[k]); writeDb(k); });
+          Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); writeDb("deck_" + k); });
+          DC.refresh();
+        }
+      } else if (!wasOn) {
+        if (!(d.supaSync && d.supaSync.unido)) { d.supaSync = { unido: Date.now() }; lsSet("supaSync", d.supaSync); writeDb("supaSync"); }
+        Object.keys(d).forEach(mcpWrite); Object.keys(decks).forEach(function (k) { mcpWrite("deck_" + k); });
+      }
+    }).then(null, function (e) { mcpPulling = false; console.warn("Supabase no disponible aquí", e && e.message); });
+  }
+  function mcpInit() {
+    if (!window.claude || !window.claude.use || window.GMCLOUD) return;
+    mcpPull(true);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && mcpOn) mcpPull(false); });
+  }
+
+  function put(k, v) { ingest(k, v); lsSet(k, v); writeDb(k); mcpWrite(k); DC.refresh(); listeners.forEach(function (f) { f(k); }); }
 
   function start(cb) {
     loadLocal();
     var done = false;
-    function finish(m) { if (done) return; done = true; mode = m; cb(); }
+    function finish(m) { if (done) return; done = true; mode = m; cb(); setTimeout(mcpInit, 300); }
     var timer = setTimeout(function () { finish(Object.keys(d).length ? "local" : "local"); }, 10000);
     if (window.GMCLOUD && window.GMCLOUD.user) { clearTimeout(timer); sbStart(finish); return; }
     if (!window.claude || !window.claude.use) { clearTimeout(timer); finish("local"); return; }
@@ -109,7 +191,7 @@ var GM = (function () {
     decks: function () { return Object.keys(decks).map(function (k) { return decks[k]; }).filter(Boolean).sort(function (a, b) { return (b.creado || 0) - (a.creado || 0); }); },
     deck: function (id) { return decks[id] || null; },
     putDeck: function (dk) { put("deck_" + dk.id, dk); },
-    delDeck: function (id) { delete decks[id]; lsSet("deck_" + id, undefined); writeDb("deck_" + id); DC.refresh(); },
+    delDeck: function (id) { delete decks[id]; lsSet("deck_" + id, undefined); writeDb("deck_" + id); mcpWrite("deck_" + id); DC.refresh(); },
     today: todayStr, uid: uidGen, clone: clone,
     exportAll: function () { return { app: "GABMIND", v: 1, fecha: new Date().toISOString(), datos: clone(d), decks: clone(decks) }; },
     importAll: function (o) {
