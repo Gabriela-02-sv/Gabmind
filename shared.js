@@ -307,7 +307,7 @@ var GMX = (function () {
   function autoSummaries() {
     if (resRun) return;
     var dk = GM.decks().filter(function (d) {
-      if (resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
+      if (d.enCola || resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
       if (!d.analisis) return true;
       var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (d.resDescartados || []).concat(d.resOmitidos || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)] && !isAdmin(t.titulo); });
@@ -350,7 +350,7 @@ var GMX = (function () {
   function autoFlash() {
     if (flRun || resRun) return;
     var dk = GM.decks().filter(function (d) {
-      if (flFail[d.id] || !d.analisis || d.fuenteEliminada || !(d.slides || []).length) return false;
+      if (d.enCola || flFail[d.id] || !d.analisis || d.fuenteEliminada || !(d.slides || []).length) return false;
       var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; }); (d.flDescartados || []).concat(d.flOmitidos || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
     })[0];
@@ -561,8 +561,8 @@ var GMX = (function () {
       return { info: cleanInfo(info), preguntas: [] };
     });
   }
-  function makeMap(dk, from, to, titulo) {
-    var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n" + ADMIN_RULE + "\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to);
+  function makeMap(dk, from, to, titulo, sinPreguntas) {
+    var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n" + ADMIN_RULE + "\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to, !!sinPreguntas);
     return ask(prompt).then(function (r) {
       if (!r || !r.centro || !r.ramas) throw new Error("La IA no devolvió el mapa. Inténtalo de nuevo.");
       return { centro: String(r.centro).slice(0, 60), ramas: r.ramas.filter(function (b) { return !isAdmin(b.titulo); }).slice(0, 6).map(function (b) { return { titulo: String(b.titulo || "").slice(0, 60), hijos: (b.hijos || []).filter(function (h) { return !isAdmin(h); }).slice(0, 5).map(function (h) { return String(h).slice(0, 70); }) }; }) };
@@ -604,6 +604,312 @@ var GMX = (function () {
     return { nombre: base, key: key, num: num };
   }
 
-  return { dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
+
+  /* =====================================================================
+     Procesar y generar todo: cola guardada en tu cuenta (GM «procesos»).
+     Sigue mientras GABMIND esté abierta en cualquier sección; si la cierras,
+     continúa sola desde la etapa en que quedó cuando vuelves a abrirla.
+     Solo la lectura de los PDF necesita los archivos, así que esa etapa
+     tiene que terminar con la app abierta.
+     ===================================================================== */
+  var ETAPAS = [
+    ["recibido", "PDF recibido"], ["lectura", "Lectura y extracción de contenido"], ["analisis", "Análisis de diapositivas"],
+    ["banco", "Banco de preguntas (las de tus diapositivas)"], ["resumenes", "Generación de ultra resúmenes"], ["infografias", "Generación de infografías"],
+    ["flash", "Creación de flash cards"], ["mapas", "Generación de mapas mentales"], ["repaso", "Material de repaso"], ["publicacion", "Publicación de todos los recursos"]
+  ];
+  var TAB = "t" + Math.random().toString(36).slice(2, 10), jRun = false, jLive = {}, jHb = null;
+  var MAPCOL = ["#C8283C", "#3D78C2", "#B8860B", "#0E8F6A", "#7A4FA0"];
+  function jobs() { return (GM.get("procesos", { items: [] }).items || []); }
+  function job(id) { return jobs().filter(function (j) { return j.id === id; })[0] || null; }
+  function patchJob(id, fn) { GM.patch("procesos", { items: [] }, function (d) { (d.items || []).forEach(function (j) { if (j.id === id) fn(j); }); }); }
+  function stage(id, k, e, m) { jLive[id] = e === "proceso" ? (m || "") : ""; patchJob(id, function (j) { j.etapas[k] = { e: e, m: m || "", at: Date.now() }; }); if (window.DC) DC.refresh(); }
+  function live(id, m) { jLive[id] = m; if (window.DC) DC.refresh(); }
+  function aviso(o) { GM.patch("avisos", { items: [] }, function (d) { d.items = (d.items || []).concat([Object.assign({ id: GM.uid(), at: Date.now(), leido: false }, o)]).slice(-30); }); }
+  function newJob(nombre, archivos) {
+    var et = {}; ETAPAS.forEach(function (x) { et[x[0]] = { e: "pendiente", m: "" }; });
+    et.recibido = { e: "ok", m: archivos.length + (archivos.length === 1 ? " PDF recibido: " : " PDF recibidos, en este orden: ") + archivos.map(function (a) { return "«" + a + "»"; }).join(", "), at: Date.now() };
+    var j = { id: GM.uid(), nombre: nombre, archivos: archivos, creado: Date.now(), estado: "activo", etapas: et, deckId: "", lock: { tab: TAB, at: Date.now() } };
+    GM.patch("procesos", { items: [] }, function (d) { d.items = (d.items || []).concat([j]).slice(-40); });
+    return j.id;
+  }
+  /* la IA a veces está ocupada: se reintenta con calma antes de dar error */
+  function retry(fn, n) {
+    n = n == null ? 3 : n;
+    return fn().catch(function (e) {
+      if (n <= 0 || (e && (e.code === "not_granted" || e.code === "no_ai"))) throw e;
+      var wait = e && e.code === "rate_limited" ? 25000 : 4000;
+      return new Promise(function (ok) { setTimeout(ok, wait); }).then(function () { return retry(fn, n - 1); });
+    });
+  }
+  function pool(items, k, fn) {
+    var i = 0, fails = 0, fatal = null;
+    function w() { if (fatal || i >= items.length) return Promise.resolve(); var it = items[i++]; return retry(function () { return fn(it); }).catch(function (e) { fails++; if (e && (e.code === "not_granted" || e.code === "no_ai")) fatal = e; }).then(w); }
+    var ws = []; for (var x = 0; x < k; x++) ws.push(w());
+    return Promise.all(ws).then(function () { if (fatal) throw fatal; return fails; });
+  }
+  /* PDF largos: el análisis se hace por partes (por archivo y por tamaño) y luego se une */
+  function analyzeBig(dk) {
+    var parts = [], cur = null, size = 0, partes = dk.partes || [{ desde: 1, hasta: dk.slides.length }];
+    partes.forEach(function (p) {
+      cur = { a: p.desde, b: p.desde - 1 }; size = 0;
+      for (var i = p.desde; i <= p.hasta; i++) {
+        var L = String(dk.slides[i - 1] || "").length;
+        if (cur.b >= cur.a && (size + L > 40000 || cur.b - cur.a + 1 >= 45)) { parts.push(cur); cur = { a: i, b: i - 1 }; size = 0; }
+        cur.b = i; size += L;
+      }
+      if (cur.b >= cur.a) parts.push(cur);
+    });
+    var temas = [], adv = [];
+    return parts.reduce(function (pr, pt) {
+      return pr.then(function () {
+        var sub = { nombre: dk.nombre, slides: dk.slides.slice(pt.a - 1, pt.b), imagenes: (dk.imagenes || []).filter(function (x) { return x.n >= pt.a && x.n <= pt.b; }).map(function (x) { return Object.assign({}, x, { n: x.n - pt.a + 1 }); }) };
+        return retry(function () { return analyze(sub); }).then(function (an) {
+          an.temas.forEach(function (t) { temas.push({ titulo: t.titulo, subtemas: t.subtemas, desde: t.desde + pt.a - 1, hasta: t.hasta + pt.a - 1 }); });
+          an.advertencias.forEach(function (a) { if (adv.indexOf(a) < 0) adv.push(a); });
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      /* continuidad: si un tema sigue en la parte siguiente con el mismo título, se une */
+      var out = [];
+      temas.forEach(function (t) { var last = out[out.length - 1]; if (last && tnorm(last.titulo) === tnorm(t.titulo) && t.desde <= last.hasta + 1) { last.hasta = Math.max(last.hasta, t.hasta); t.subtemas.forEach(function (x) { if (last.subtemas.indexOf(x) < 0) last.subtemas.push(x); }); } else out.push(t); });
+      return { temas: out, advertencias: adv.slice(0, 8), at: Date.now() };
+    });
+  }
+  function tnorm(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim(); }
+  function studyTemas(dk) {
+    var ts = (dk.analisis ? dk.analisis.temas : []).filter(function (t) { return !isAdmin(t.titulo) && contentSlides(dk, t.desde, t.hasta) > 0; });
+    return ts;
+  }
+  /* hojas muy resumidas: ~15 diapositivas de contenido por hoja, juntando temas vecinos */
+  function sheetPlan(dk) {
+    var ts = studyTemas(dk); if (!ts.length) return [];
+    var n = 0; ts.forEach(function (t) { n += contentSlides(dk, t.desde, t.hasta); });
+    var pages = Math.max(1, Math.min(20, ts.length, Math.ceil(n / 15))), groups = [];
+    for (var g = 0; g < pages; g++) groups.push([]);
+    ts.forEach(function (t, i) { groups[Math.floor(i * pages / ts.length)].push(sumKey(t)); });
+    return groups.filter(function (g) { return g.length; });
+  }
+  function temasOf(dk, keys) { var all = dk.analisis ? dk.analisis.temas : []; return keys.map(function (k) { return all.filter(function (t) { return sumKey(t) === k; })[0]; }).filter(Boolean); }
+  function mapNode(t, kids, c) { return { id: "n" + Math.random().toString(36).slice(2, 9), text: t, kids: kids || [], color: c || "" }; }
+  function makeRepaso(dk, temas) {
+    var from = temas[0].desde, to = temas[temas.length - 1].hasta;
+    var prompt = RULES + "\n\nTarea: arma MATERIAL DE REPASO para el examen SERUMS de los temas: " + temas.map(function (t) { return t.titulo; }).join(" | ") + ".\n" +
+      "Devuelve: {\"fundamentales\":[string],\"memorizar\":[{\"dato\":string,\"valor\":string}],\"alta\":[string],\"complemento\":string}\n" +
+      "- \"fundamentales\": 3 a 8 conceptos base, cada uno en una línea (máx. 25 palabras).\n" +
+      "- \"memorizar\": 3 a 10 datos exactos para memorizar (cifras, plazos, leyes, artículos, clasificaciones, siglas), tal como aparecen.\n" +
+      "- \"alta\": 2 a 6 puntos de ALTA importancia para el examen.\n" +
+      "- \"complemento\": una aclaración breve que ayude a entender, SOLO si hace falta; puede ir más allá de las diapositivas pero NO debe contradecirlas. Si no hace falta, \"\".\n" +
+      "- Todo lo demás debe salir de las diapositivas, sin inventar.\n" + ADMIN_RULE + "\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to, true);
+    return ask(prompt, { modelTier: "default" }).then(function (r) {
+      function s(v, n) { return String(v == null ? "" : v).trim().slice(0, n); }
+      if (!r) throw new Error("La IA no devolvió el material de repaso.");
+      var o = { id: GM.uid(), titulo: temas.map(function (t) { return t.titulo; }).join(" · ").slice(0, 160), desde: from, hasta: to, creado: Date.now(),
+        fundamentales: (r.fundamentales || []).map(function (x) { return s(x, 240); }).filter(function (x) { return x && !isAdmin(x); }).slice(0, 8),
+        memorizar: (r.memorizar || []).map(function (x) { return { dato: s(x && x.dato, 140), valor: s(x && x.valor, 220) }; }).filter(function (x) { return x.dato && x.valor && !isAdmin(x.dato + " " + x.valor); }).slice(0, 10),
+        alta: (r.alta || []).map(function (x) { return s(x, 240); }).filter(function (x) { return x && !isAdmin(x); }).slice(0, 6),
+        complemento: isAdmin(r.complemento) ? "" : s(r.complemento, 500) };
+      if (!o.fundamentales.length && !o.memorizar.length && !o.alta.length) throw new Error("El material de repaso salió vacío.");
+      return o;
+    });
+  }
+  function putDeckFn(id, fn) { var d2 = GM.deck(id); if (!d2) return null; d2 = GM.clone(d2); fn(d2); GM.putDeck(d2); return d2; }
+  var STAGE_FN = {
+    analisis: function (j, dk) {
+      if (dk.analisis && dk.analisis.temas && dk.analisis.temas.length) return Promise.resolve(dk.analisis.temas.length + " temas encontrados.");
+      live(j.id, "Organizando las diapositivas en temas…");
+      return analyzeBig(dk).then(function (an) { putDeckFn(dk.id, function (d) { d.analisis = an; }); return an.temas.length + (an.temas.length === 1 ? " tema: " : " temas: ") + an.temas.map(function (t) { return t.titulo; }).slice(0, 6).join(" · ") + (an.temas.length > 6 ? "…" : ""); });
+    },
+    banco: function (j, dk) {
+      live(j.id, "Buscando las preguntas con alternativas de tus diapositivas…");
+      return retry(function () { return extractQuestions(GM.deck(dk.id), function (a, b) { if (b > 1) live(j.id, "Buscando preguntas: parte " + a + " de " + b + "…"); }); }).then(function (qs) {
+        putDeckFn(dk.id, function (d) { d.preguntas = qs; d.pregBuscadas = true; });
+        var ck = qs.filter(function (q) { return q.clave; }).length;
+        return qs.length ? qs.length + (qs.length === 1 ? " pregunta" : " preguntas") + " de tus diapositivas (" + ck + " con su respuesta del recuadro rojo)." : "Tus diapositivas no traen preguntas con alternativas.";
+      });
+    },
+    resumenes: function (j, dk) {
+      var d = GM.deck(dk.id), have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = 1; }); (d.resDescartados || []).concat(d.resOmitidos || []).forEach(function (k) { have[k] = 1; });
+      var todo = (d.analisis.temas || []).filter(function (t) { return !have[sumKey(t)] && !isAdmin(t.titulo); }), done = 0;
+      live(j.id, "Ultra resúmenes: 0 de " + todo.length + "…");
+      return pool(todo, 3, function (t) {
+        return makeSummary(GM.deck(dk.id), t).then(function (r) {
+          if (r.omitir) omitKey(dk.id, "resOmitidos", r.key);
+          else putDeckFn(dk.id, function (x) { x.resumenes = (x.resumenes || []).filter(function (y) { return sumKey(y) !== sumKey(r); }).concat([r]); });
+          done++; live(j.id, "Ultra resúmenes: " + done + " de " + todo.length + "…");
+        });
+      }).then(function (fails) { var n = (GM.deck(dk.id).resumenes || []).length; if (fails) throw new Error(fails + (fails === 1 ? " tema quedó" : " temas quedaron") + " sin ultra resumen (la IA no respondió)."); return n + (n === 1 ? " ultra resumen listo." : " ultra resúmenes listos."); });
+    },
+    infografias: function (j, dk) {
+      var plan = j.infoPlan || sheetPlan(GM.deck(dk.id)); if (!j.infoPlan) patchJob(j.id, function (x) { x.infoPlan = plan; });
+      if (!plan.length) return Promise.resolve("No hay temas de contenido para infografías (solo preguntas o datos del curso).");
+      var hechas = (job(j.id) || {}).infoHechas || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechas.indexOf(i) < 0; }), done = plan.length - todo.length;
+      live(j.id, "Infografías: " + done + " de " + plan.length + "…");
+      return pool(todo, 2, function (i) {
+        var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
+        return makeSheet(GM.deck(dk.id), ts, i + 1, plan.length).then(function (r) {
+          r.info.grupo = i; r.info.proceso = j.id;
+          putDeckFn(dk.id, function (x) { x.infos = (x.infos || []).filter(function (y) { return !(y.proceso === j.id && y.grupo === i); }).concat([r.info]); x.infos.sort(function (a, b) { return (a.desde || 0) - (b.desde || 0); }); });
+          patchJob(j.id, function (x) { x.infoHechas = (x.infoHechas || []).concat([i]); });
+          done++; live(j.id, "Infografías: " + done + " de " + plan.length + "…");
+        });
+      }).then(function (fails) { if (fails) throw new Error(fails + " de " + plan.length + (plan.length === 1 ? " infografía" : " infografías") + " no se pudieron crear."); return plan.length + (plan.length === 1 ? " infografía A4 lista." : " infografías A4 listas (juntando temas vecinos)."); });
+    },
+    flash: function (j, dk) {
+      var d = GM.deck(dk.id), have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = 1; }); (d.flDescartados || []).concat(d.flOmitidos || []).forEach(function (k) { have[k] = 1; });
+      var todo = studyTemas(d).filter(function (t) { return !have[sumKey(t)]; }), done = 0;
+      live(j.id, "Flash cards: 0 de " + todo.length + " temas…");
+      return pool(todo, 3, function (t) {
+        return makeFlash(GM.deck(dk.id), t).then(function (cards) {
+          if (!cards.length) omitKey(dk.id, "flOmitidos", sumKey(t));
+          else putDeckFn(dk.id, function (x) { x.flash = (x.flash || []).filter(function (c) { return c.tema !== sumKey(t); }).concat(cards); });
+          done++; live(j.id, "Flash cards: " + done + " de " + todo.length + " temas…");
+        });
+      }).then(function (fails) { var n = (GM.deck(dk.id).flash || []).length; if (fails) throw new Error(fails + (fails === 1 ? " tema quedó" : " temas quedaron") + " sin flash cards."); return n + " flash cards listas."; });
+    },
+    mapas: function (j, dk) {
+      var plan = (job(j.id) || {}).infoPlan || sheetPlan(GM.deck(dk.id));
+      if (!plan.length) return Promise.resolve("No hay temas de contenido para mapas mentales.");
+      var hechos = (job(j.id) || {}).mapHechos || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
+      live(j.id, "Mapas mentales: " + done + " de " + plan.length + "…");
+      return pool(todo, 2, function (i) {
+        var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
+        var from = ts[0].desde, to = ts[ts.length - 1].hasta;
+        return makeMap(GM.deck(dk.id), from, to, ts.map(function (t) { return t.titulo; }).join(" · "), true).then(function (r) {
+          var m = { id: GM.uid(), title: r.centro, subject: dk.nombre, root: mapNode(r.centro, r.ramas.map(function (b, k) { return mapNode(b.titulo, b.hijos.map(function (h) { return mapNode(h); }), MAPCOL[k % MAPCOL.length]); })), src: "Generado de «" + dk.nombre + "» · diapositivas " + from + "–" + to, t: Date.now(), deckId: dk.id, proceso: j.id, grupo: i };
+          GM.patch("mapas", { items: [] }, function (d) { d.items = (d.items || []).filter(function (x) { return !(x.proceso === j.id && x.grupo === i); }).concat([m]); });
+          patchJob(j.id, function (x) { x.mapHechos = (x.mapHechos || []).concat([i]); });
+          done++; live(j.id, "Mapas mentales: " + done + " de " + plan.length + "…");
+        });
+      }).then(function (fails) { if (fails) throw new Error(fails + " de " + plan.length + " mapas mentales no se pudieron crear."); return plan.length + (plan.length === 1 ? " mapa mental listo." : " mapas mentales listos."); });
+    },
+    repaso: function (j, dk) {
+      var plan = (job(j.id) || {}).infoPlan || sheetPlan(GM.deck(dk.id));
+      if (!plan.length) return Promise.resolve("No hay temas de contenido para repasar.");
+      var hechos = (job(j.id) || {}).repHechos || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
+      live(j.id, "Material de repaso: " + done + " de " + plan.length + "…");
+      return pool(todo, 2, function (i) {
+        var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
+        return makeRepaso(GM.deck(dk.id), ts).then(function (o) {
+          o.grupo = i;
+          putDeckFn(dk.id, function (x) { x.repaso = (x.repaso || []).filter(function (y) { return y.grupo !== i; }).concat([o]); x.repaso.sort(function (a, b) { return a.desde - b.desde; }); });
+          patchJob(j.id, function (x) { x.repHechos = (x.repHechos || []).concat([i]); });
+          done++; live(j.id, "Material de repaso: " + done + " de " + plan.length + "…");
+        });
+      }).then(function (fails) { if (fails) throw new Error(fails + " de " + plan.length + " bloques de repaso no se pudieron crear."); return plan.length + (plan.length === 1 ? " bloque de repaso listo (en Ultra resumen)." : " bloques de repaso listos (en Ultra resumen)."); });
+    }
+  };
+  var ORDEN = ["analisis", "banco", "resumenes", "infografias", "flash", "mapas", "repaso"];
+  function finishJob(id) {
+    var j = job(id), dk = j && GM.deck(j.deckId); if (!j) return;
+    var malas = ORDEN.filter(function (k) { return j.etapas[k].e !== "ok"; });
+    if (!dk) malas = ["lectura"];
+    if (dk) putDeckFn(dk.id, function (d) { delete d.enCola; });
+    if (malas.length) {
+      var lista = malas.map(function (k) { var e = ETAPAS.filter(function (x) { return x[0] === k; })[0]; return (e ? e[1] : k) + (j.etapas[k] && j.etapas[k].m ? ": " + String(j.etapas[k].m).replace(/[.\s]+$/, "") : ""); });
+      stage(id, "publicacion", "error", "Quedó pendiente: " + lista.join(" · "));
+      patchJob(id, function (x) { x.estado = "error"; x.fin = Date.now(); x.lock = null; });
+      aviso({ jobId: id, tipo: "error", titulo: "«" + j.nombre + "»: el proceso no terminó completo", texto: "Quedó pendiente: " + lista.join(" · ") + ". Entra al panel y toca «Reintentar lo pendiente»." });
+    } else {
+      var d = GM.deck(j.deckId), nM = (GM.get("mapas", { items: [] }).items || []).filter(function (m) { return m.proceso === id; }).length;
+      var res = "Publicado: " + (d.resumenes || []).length + " ultra resúmenes, " + (d.infos || []).length + " infografías, " + (d.flash || []).length + " flash cards, " + (d.preguntas || []).length + " preguntas en el banco, " + nM + " mapas mentales y " + (d.repaso || []).length + " bloques de repaso.";
+      stage(id, "publicacion", "ok", res);
+      patchJob(id, function (x) { x.estado = "listo"; x.fin = Date.now(); x.lock = null; });
+      aviso({ jobId: id, tipo: "ok", titulo: "¡Tu material de estudio está listo! 🎉", texto: "Se procesaron tus diapositivas de «" + j.nombre + "» y todos tus recursos de estudio ya están disponibles. ¡Es momento de aprender! " + res });
+      try { GM.earn(20, 20); } catch (e) {}
+    }
+    jLive[id] = "";
+  }
+  function owned(j) { return !j.lock || j.lock.tab === TAB || Date.now() - (j.lock.at || 0) > 90000; }
+  function runJobs() {
+    if (jRun || !GM.get("perfil", {}).creado) return;
+    /* lectura interrumpida (se cerró la app con los PDF a medio leer): no se puede seguir sin los archivos */
+    jobs().forEach(function (j) { if (j.estado === "activo" && !j.deckId && j.etapas.lectura.e !== "ok" && owned(j) && !(j.lock && j.lock.tab === TAB)) {
+      stage(j.id, "lectura", "error", "Se cerró GABMIND mientras se leían los PDF, y sin los archivos no puedo seguir. Vuelve a subirlos.");
+      patchJob(j.id, function (x) { x.estado = "error"; x.fin = Date.now(); x.lock = null; });
+      aviso({ jobId: j.id, tipo: "error", titulo: "«" + j.nombre + "»: la lectura de los PDF no terminó", texto: "Se cerró GABMIND antes de terminar de leer los PDF. Vuelve a subirlos con «Procesar y generar todo»." });
+    } });
+    var j = jobs().filter(function (x) { return x.estado === "activo" && x.deckId && x.etapas.lectura.e === "ok" && owned(x); })[0];
+    if (!j) return;
+    if (!GM.deck(j.deckId)) { stage(j.id, "analisis", "error", "La presentación ya no existe."); patchJob(j.id, function (x) { x.estado = "error"; x.lock = null; }); return; }
+    jRun = true;
+    patchJob(j.id, function (x) { x.lock = { tab: TAB, at: Date.now() }; });
+    clearInterval(jHb); jHb = setInterval(function () { patchJob(j.id, function (x) { if (x.lock && x.lock.tab === TAB) x.lock.at = Date.now(); }); }, 30000);
+    var fatal = null;
+    ORDEN.reduce(function (pr, k) {
+      return pr.then(function () {
+        var cur = job(j.id); if (!cur || cur.estado !== "activo") throw new Error("stop");
+        if (cur.etapas[k].e === "ok") return;
+        if (fatal) { stage(j.id, k, "error", "No se pudo hacer: " + fatal); return; }
+        if (k !== "analisis" && cur.etapas.analisis.e !== "ok") { stage(j.id, k, "error", "Falta el análisis de las diapositivas."); return; }
+        stage(j.id, k, "proceso", "");
+        return STAGE_FN[k](cur, GM.deck(j.deckId)).then(function (m) { stage(j.id, k, "ok", m); }, function (e) {
+          var msg = (e && e.message) || "Error desconocido.";
+          if (e && (e.code === "not_granted" || e.code === "no_ai")) fatal = msg;
+          stage(j.id, k, "error", msg);
+        });
+      });
+    }, Promise.resolve()).then(function () { finishJob(j.id); }, function () {}).then(function () { jRun = false; clearInterval(jHb); if (window.DC) DC.refresh(); setTimeout(runJobs, 500); });
+  }
+  /* subir: los PDF de una clase, en orden → una sola unidad */
+  function startPdfs(files, nombreManual) {
+    files = Array.prototype.slice.call(files || []).filter(function (f) { return /\.pdf$/i.test(f.name) || f.type === "application/pdf"; });
+    if (!files.length) return Promise.reject(new Error("Elige archivos PDF."));
+    /* todos los PDF elegidos juntos son UNA clase: se unen en el orden en que los subiste */
+    var cs = files.map(function (f) { return categoria(f.name.replace(/\.pdf$/i, "")); });
+    var mismo = cs.every(function (c) { return c.key === cs[0].key; });
+    var nombre = String(nombreManual || "").trim() || (files.length === 1 ? files[0].name.replace(/\.pdf$/i, "") : (mismo ? cs[0].nombre : files[0].name.replace(/\.pdf$/i, "")));
+    var units = [{ nombre: nombre, files: files }];
+    units.forEach(function (u) { u.jobId = newJob(u.nombre, u.files.map(function (f) { return f.name; })); });
+    /* lectura: necesita los archivos, se hace ahora mismo, en orden */
+    return units.reduce(function (pr, u) {
+      return pr.then(function () {
+        var slides = [], imagenes = [], pend = [], partes = [], fallo = "";
+        stage(u.jobId, "lectura", "proceso", "");
+        return u.files.reduce(function (p2, f, fi) {
+          return p2.then(function () {
+            if (f.size > 80 * 1024 * 1024) throw new Error("«" + f.name + "» pesa más de 80 MB.");
+            live(u.jobId, "Leyendo «" + f.name + "» (" + (fi + 1) + " de " + u.files.length + ")…");
+            return readFile(f, function (a, b) { live(u.jobId, "Leyendo «" + f.name + "»: página " + a + " de " + b + "…"); }).then(function (sl) {
+              return readImages(sl, function (a, b) { live(u.jobId, "Leyendo las imágenes de «" + f.name + "»: " + a + " de " + b + "…"); });
+            }).then(function (res) {
+              var off = slides.length;
+              partes.push({ nombre: f.name, desde: off + 1, hasta: off + res.slides.length });
+              res.slides.forEach(function (t) { slides.push(String(t || "").slice(0, 8000)); });
+              (res.imagenes || []).forEach(function (x) { imagenes.push(Object.assign({}, x, { n: x.n + off })); });
+              (res.pendientes || []).forEach(function (n) { pend.push(n + off); });
+              if (res.fallo) fallo = res.fallo;
+            });
+          });
+        }, Promise.resolve()).then(function () {
+          if (!slides.some(function (t) { return (t || "").trim(); })) throw new Error("No encontré texto en estos PDF" + (fallo ? " y la IA no pudo leer sus imágenes." : "."));
+          var dk = { id: GM.uid(), nombre: u.nombre, tipo: "PDF", creado: Date.now(), slides: slides, imagenes: imagenes, imgPend: pend, infos: [], preguntas: [], mapas: [], analisis: null, partes: partes, enCola: u.jobId, pregBuscadas: true, proceso: u.jobId };
+          GM.putDeck(dk);
+          patchJob(u.jobId, function (x) { x.deckId = dk.id; });
+          var leidas = imagenes.filter(function (x) { return !x.error; }).length;
+          var m = slides.length + " diapositivas leídas de " + u.files.length + " PDF" + (leidas ? ", incluidas " + leidas + " con imágenes" : "") + ".";
+          if (pend.length) m += " Ojo: " + pend.length + " diapositivas con imágenes no se pudieron leer (la IA " + (fallo === "rate_limited" ? "estaba ocupada" : "no estaba disponible") + ").";
+          stage(u.jobId, "lectura", "ok", m);
+        }).catch(function (e) {
+          stage(u.jobId, "lectura", "error", (e && e.message) || "No se pudieron leer los PDF.");
+          patchJob(u.jobId, function (x) { x.estado = "error"; x.fin = Date.now(); x.lock = null; });
+          aviso({ jobId: u.jobId, tipo: "error", titulo: "«" + u.nombre + "»: no se pudieron leer los PDF", texto: (e && e.message) || "No se pudieron leer los PDF." });
+        }).then(function () { setTimeout(runJobs, 100); });
+      });
+    }, Promise.resolve()).then(function () { return units.map(function (u) { return u.jobId; }); });
+  }
+  function retryJob(id) {
+    patchJob(id, function (x) { x.estado = "activo"; x.fin = 0; x.lock = null; ORDEN.concat(["publicacion"]).forEach(function (k) { if (x.etapas[k].e !== "ok") x.etapas[k] = { e: "pendiente", m: "" }; }); });
+    var j = job(id); if (j && j.deckId) putDeckFn(j.deckId, function (d) { d.enCola = id; });
+    setTimeout(runJobs, 50);
+  }
+  var J = {
+    ETAPAS: ETAPAS, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
+    live: function (id) { return jLive[id] || ""; }, mine: function (j) { return !!(j && j.lock && j.lock.tab === TAB); },
+    quitar: function (id) { GM.patch("procesos", { items: [] }, function (d) { d.items = (d.items || []).filter(function (j) { return j.id !== id || j.estado === "activo"; }); }); },
+    avisos: function () { return GM.get("avisos", { items: [] }).items || []; },
+    leer: function (id) { GM.patch("avisos", { items: [] }, function (d) { (d.items || []).forEach(function (a) { if (!id || a.id === id) a.leido = true; }); }); }
+  };
+
+  return { J: J, dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
     readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, qSlides: qSlides, contentSlides: contentSlides, isAdmin: isAdmin, cleanInfo: cleanInfo, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
 })();
