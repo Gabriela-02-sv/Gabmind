@@ -80,6 +80,12 @@ var GM = (function () {
     putDeck: function (dk) { put("deck_" + dk.id, dk); },
     delDeck: function (id) { delete decks[id]; lsSet("deck_" + id, undefined); writeDb("deck_" + id); DC.refresh(); },
     today: todayStr, uid: uidGen, clone: clone,
+    exportAll: function () { return { app: "GABMIND", v: 1, fecha: new Date().toISOString(), datos: clone(d), decks: clone(decks) }; },
+    importAll: function (o) {
+      if (!o || o.app !== "GABMIND" || typeof o.datos !== "object" || typeof o.decks !== "object") throw new Error("Ese archivo no es una copia de GABMIND.");
+      Object.keys(o.datos).forEach(function (k) { if (/^[\w-]+$/.test(k)) put(k, o.datos[k]); });
+      Object.keys(o.decks).forEach(function (k) { var dk = o.decks[k]; if (dk && dk.id && /^[\w-]+$/.test(dk.id)) put("deck_" + dk.id, dk); });
+    },
     onChange: function (f) { listeners.push(f); },
     sample: function () { if (!sampleP) sampleP = (window.claude && window.claude.use) ? window.claude.use("sample") : Promise.resolve(null); return sampleP; },
     /* actividad del día: minutos, pomodoros, preguntas, aciertos, temas */
