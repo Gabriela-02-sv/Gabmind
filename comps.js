@@ -1413,7 +1413,8 @@ class Component extends DCLogic {
     var saveLabel = cloud ? (GM.saveError ? "No se pudo guardar el último cambio · se reintentará" : "Tu progreso se guarda en tu cuenta") : "Guardado solo en este navegador";
 
     /* PPTs */
-    var ppts = decks.map(function (p) {
+    var liveDecks = decks.filter(function (p) { return !p.fuenteEliminada; });
+    var ppts = liveDecks.map(function (p) {
       var asking = st.delAsk === p.id, viewing = st.viewDeck === p.id;
       var gone = !!p.fuenteEliminada;
       return { gone: gone, has: !gone, goneDate: gone ? fmtDate(p.fuenteEliminada.fecha) : "", name: p.nombre, type: p.tipo, date: fmtDate(p.creado), slides: gone ? p.fuenteEliminada.diapositivas : p.slides.length, nTopics: (p.infos || []).length, nQs: (p.preguntas || []).length,
@@ -1435,7 +1436,7 @@ class Component extends DCLogic {
         renKey: function (e) { if (e.key === "Enter") { var v = (self.state.renVal || "").trim().slice(0, 120); if (v) { var d2 = GM.clone(GM.deck(p.id)); d2.nombre = v; GM.putDeck(d2); self.setState({ renId: "" }); self.notify("Nombre cambiado a «" + v + "»."); } } else if (e.key === "Escape") self.setState({ renId: "" }); },
         del: function () { self.setState({ delAsk: p.id }); },
         cancelDel: function () { self.setState({ delAsk: "" }); },
-        confirmDel: function () { GMX.dropSource(p.id); self.setState({ delAsk: "", viewDeck: "" }); self.notify("Se eliminó el archivo original de «" + p.nombre + "». Sus infografías, ultra resúmenes, flash cards, preguntas y mapas siguen aquí."); } };
+        confirmDel: function () { GMX.dropSource(p.id); self.setState({ delAsk: "", viewDeck: "" }); self.notify("Se eliminó «" + p.nombre + "» de tus presentaciones. Sus infografías, ultra resúmenes, flash cards, preguntas y mapas siguen en sus secciones."); } };
     });
     var up = st.up || {};
 
@@ -1702,7 +1703,7 @@ class Component extends DCLogic {
       nextDato: function () { self.setState({ dato: (self.state.dato + 1) % DATOS.length }); },
       today: today,
       goAnalyze: function () { self.nav("analyze", { anStep: 1 }); },
-      nPpts: decks.length, nInfo: nInfo, nQs: allQs.length,
+      nPpts: liveDecks.length, nInfo: nInfo, nQs: allQs.length,
       tabPet: st.view === "pet" ? "is-on" : "",
       fc: (function () {
         var f = st.fc, list = f.cat === "risa" ? RISA : (f.cat === "regano" ? REGANO : MSGS), text = list[f.i % list.length];
@@ -1713,7 +1714,7 @@ class Component extends DCLogic {
           again: function () { self.setState({ fc: { open: false, cat: self.state.fc.cat, i: self.state.fc.i, n: self.state.fc.n + 1 } }); } };
       })(),
       /* PPTs */
-      ppts: ppts, noPpts: decks.length === 0, hasPpts: decks.length > 0,
+      ppts: ppts, noPpts: liveDecks.length === 0, hasPpts: liveDecks.length > 0,
       exportData: function () { self.exportData(); },
       impAsk: st.impN != null, impTxt: "¿Cargar la copia" + (st.impFecha ? " del " + st.impFecha : "") + "? Trae " + st.impN + (st.impN === 1 ? " presentación" : " presentaciones") + " con sus infografías, resúmenes, flash cards y tu progreso. Lo que ya tengas con el mismo nombre se reemplaza.",
       impYes: function () { var o = self._imp, n = st.impN; self._imp = null; self.setState({ impN: null }); try { GM.importAll(o); self.notify("¡Datos cargados! " + n + (n === 1 ? " presentación" : " presentaciones") + " con todo su contenido."); } catch (e) { self.notify(e.message || "No pude cargar el archivo."); } },
@@ -1726,7 +1727,7 @@ class Component extends DCLogic {
       /* Infografías */
       infoChips: infoChips, catGroups: catGroups, noInfos: nInfo === 0, pv: pv, closePreview: function () { self.setState({ preview: null }); },
       /* Análisis */
-      steps: steps, isStep1: !(st.anStep === 2 && an), isStep2: st.anStep === 2 && !!an, anChoices: anChoices, an: anV, noDecksToAnalyze: decks.length === 0,
+      steps: steps, isStep1: !(st.anStep === 2 && an), isStep2: st.anStep === 2 && !!an, anChoices: anChoices, an: anV, noDecksToAnalyze: liveDecks.length === 0,
       runBg: sel && !st.busy ? "#7A1F3D" : "#C9A3B0", runLabel: sel && sel.analisis ? "VER INFORME DEL ANÁLISIS" : "ANALIZAR CON IA",
       runAnalysis: function () { self.runAnalysis(); }, reanalyze: function () { self.reanalyze(); },
       backStep1: function () { self.setState({ anStep: 1, err: "" }); },
