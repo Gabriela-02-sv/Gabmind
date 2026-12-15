@@ -618,6 +618,8 @@ var GMX = (function () {
     ["flash", "Creación de flash cards"], ["mapas", "Generación de mapas mentales"], ["repaso", "Material de repaso"], ["publicacion", "Publicación de todos los recursos"]
   ];
   var TAB = "t" + Math.random().toString(36).slice(2, 10), jRun = false, jLive = {}, jHb = null;
+  /* cada clase se procesa SOLO en el dispositivo (navegador) donde se subió: así dos pantallas abiertas no se pisan */
+  var DEV = (function () { try { var d = localStorage.getItem("gabmind-dispositivo"); if (!d) { d = "d" + Math.random().toString(36).slice(2, 12); localStorage.setItem("gabmind-dispositivo", d); } return d; } catch (e) { return TAB; } })();
   var MAPCOL = ["#C8283C", "#3D78C2", "#B8860B", "#0E8F6A", "#7A4FA0"];
   function jobs() { return (GM.get("procesos", { items: [] }).items || []); }
   function job(id) { return jobs().filter(function (j) { return j.id === id; })[0] || null; }
@@ -628,7 +630,7 @@ var GMX = (function () {
   function newJob(nombre, archivos) {
     var et = {}; ETAPAS.forEach(function (x) { et[x[0]] = { e: "pendiente", m: "" }; });
     et.recibido = { e: "ok", m: archivos.length + (archivos.length === 1 ? " PDF recibido: " : " PDF recibidos, en este orden: ") + archivos.map(function (a) { return "«" + a + "»"; }).join(", "), at: Date.now() };
-    var j = { id: GM.uid(), nombre: nombre, archivos: archivos, creado: Date.now(), estado: "activo", etapas: et, deckId: "", lock: { tab: TAB, at: Date.now() } };
+    var j = { id: GM.uid(), nombre: nombre, archivos: archivos, creado: Date.now(), estado: "activo", etapas: et, deckId: "", lock: { tab: TAB, at: Date.now() }, dev: DEV };
     GM.patch("procesos", { items: [] }, function (d) { d.items = (d.items || []).concat([j]).slice(-40); });
     return j.id;
   }
@@ -742,7 +744,7 @@ var GMX = (function () {
     infografias: function (j, dk) {
       var plan = j.infoPlan || sheetPlan(GM.deck(dk.id)); if (!j.infoPlan) patchJob(j.id, function (x) { x.infoPlan = plan; });
       if (!plan.length) return Promise.resolve("No hay temas de contenido para infografías (solo preguntas o datos del curso).");
-      var hechas = (job(j.id) || {}).infoHechas || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechas.indexOf(i) < 0; }), done = plan.length - todo.length;
+      var hechas = (GM.deck(dk.id).infos || []).filter(function (x) { return x.proceso === j.id; }).map(function (x) { return x.grupo; }), todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechas.indexOf(i) < 0; }), done = plan.length - todo.length;
       live(j.id, "Infografías: " + done + " de " + plan.length + "…");
       return pool(todo, 2, function (i) {
         var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
@@ -769,7 +771,7 @@ var GMX = (function () {
     mapas: function (j, dk) {
       var plan = (job(j.id) || {}).infoPlan || sheetPlan(GM.deck(dk.id));
       if (!plan.length) return Promise.resolve("No hay temas de contenido para mapas mentales.");
-      var hechos = (job(j.id) || {}).mapHechos || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
+      var hechos = (GM.get("mapas", { items: [] }).items || []).filter(function (m) { return m.proceso === j.id; }).map(function (m) { return m.grupo; }), todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
       live(j.id, "Mapas mentales: " + done + " de " + plan.length + "…");
       return pool(todo, 2, function (i) {
         var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
@@ -785,7 +787,7 @@ var GMX = (function () {
     repaso: function (j, dk) {
       var plan = (job(j.id) || {}).infoPlan || sheetPlan(GM.deck(dk.id));
       if (!plan.length) return Promise.resolve("No hay temas de contenido para repasar.");
-      var hechos = (job(j.id) || {}).repHechos || [], todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
+      var hechos = (GM.deck(dk.id).repaso || []).map(function (x) { return x.grupo; }), todo = plan.map(function (g, i) { return i; }).filter(function (i) { return hechos.indexOf(i) < 0; }), done = plan.length - todo.length;
       live(j.id, "Material de repaso: " + done + " de " + plan.length + "…");
       return pool(todo, 2, function (i) {
         var ts = temasOf(GM.deck(dk.id), plan[i]); if (!ts.length) return Promise.resolve();
@@ -801,6 +803,9 @@ var GMX = (function () {
   var ORDEN = ["analisis", "banco", "resumenes", "infografias", "flash", "mapas", "repaso"];
   function finishJob(id) {
     var j = job(id), dk = j && GM.deck(j.deckId); if (!j) return;
+    var F = faltan(j, dk);
+    Object.keys(F).forEach(function (k) { if (j.etapas[k] && j.etapas[k].e === "ok") { stage(id, k, "error", "Quedó pendiente: " + F[k] + "."); } });
+    j = job(id);
     var malas = ORDEN.filter(function (k) { return j.etapas[k].e !== "ok"; });
     if (!dk) malas = ["lectura"];
     if (dk) putDeckFn(dk.id, function (d) { delete d.enCola; });
@@ -819,11 +824,34 @@ var GMX = (function () {
     }
     jLive[id] = "";
   }
-  function owned(j) { return !j.lock || j.lock.tab === TAB || Date.now() - (j.lock.at || 0) > 90000; }
+  function owned(j) {
+    if (j.dev && j.dev !== DEV) return false;
+    if (!j.dev) return !!(j.lock && j.lock.tab === TAB);
+    return !j.lock || j.lock.tab === TAB || Date.now() - (j.lock.at || 0) > 90000;
+  }
+  /* lo que REALMENTE falta, mirando lo guardado (no lo que dice la etapa) */
+  function faltan(j, dk) {
+    var out = {}; if (!dk || !dk.analisis) return out;
+    var plan = j.infoPlan || [];
+    var rd = {}; (dk.resumenes || []).forEach(function (x) { rd[sumKey(x)] = 1; }); (dk.resDescartados || []).concat(dk.resOmitidos || []).forEach(function (k) { rd[k] = 1; });
+    var r = (dk.analisis.temas || []).filter(function (t) { return !rd[sumKey(t)] && !isAdmin(t.titulo); }).length; if (r) out.resumenes = r + (r === 1 ? " tema sin ultra resumen" : " temas sin ultra resumen");
+    var fd = {}; (dk.flash || []).forEach(function (c) { fd[c.tema] = 1; }); (dk.flDescartados || []).concat(dk.flOmitidos || []).forEach(function (k) { fd[k] = 1; });
+    var f = studyTemas(dk).filter(function (t) { return !fd[sumKey(t)]; }).length; if (f) out.flash = f + (f === 1 ? " tema sin flash cards" : " temas sin flash cards");
+    if (plan.length) {
+      var ig = {}; (dk.infos || []).forEach(function (x) { if (x.proceso === j.id) ig[x.grupo] = 1; });
+      var mg = {}; (GM.get("mapas", { items: [] }).items || []).forEach(function (m) { if (m.proceso === j.id) mg[m.grupo] = 1; });
+      var pg = {}; (dk.repaso || []).forEach(function (x) { pg[x.grupo] = 1; });
+      var a = 0, b = 0, c = 0; plan.forEach(function (g, i) { if (!ig[i]) a++; if (!mg[i]) b++; if (!pg[i]) c++; });
+      if (a) out.infografias = a + " de " + plan.length + " infografías sin crear";
+      if (b) out.mapas = b + " de " + plan.length + " mapas mentales sin crear";
+      if (c) out.repaso = c + " de " + plan.length + " bloques de repaso sin crear";
+    }
+    return out;
+  }
   function runJobs() {
     if (jRun || !GM.get("perfil", {}).creado) return;
     /* lectura interrumpida (se cerró la app con los PDF a medio leer): no se puede seguir sin los archivos */
-    jobs().forEach(function (j) { if (j.estado === "activo" && !j.deckId && j.etapas.lectura.e !== "ok" && owned(j) && !(j.lock && j.lock.tab === TAB)) {
+    jobs().forEach(function (j) { if (j.estado === "activo" && !j.deckId && j.etapas.lectura.e !== "ok" && j.dev === DEV && owned(j) && !(j.lock && j.lock.tab === TAB)) {
       stage(j.id, "lectura", "error", "Se cerró GABMIND mientras se leían los PDF, y sin los archivos no puedo seguir. Vuelve a subirlos.");
       patchJob(j.id, function (x) { x.estado = "error"; x.fin = Date.now(); x.lock = null; });
       aviso({ jobId: j.id, tipo: "error", titulo: "«" + j.nombre + "»: la lectura de los PDF no terminó", texto: "Se cerró GABMIND antes de terminar de leer los PDF. Vuelve a subirlos con «Procesar y generar todo»." });
@@ -832,17 +860,22 @@ var GMX = (function () {
     if (!j) return;
     if (!GM.deck(j.deckId)) { stage(j.id, "analisis", "error", "La presentación ya no existe."); patchJob(j.id, function (x) { x.estado = "error"; x.lock = null; }); return; }
     jRun = true;
-    patchJob(j.id, function (x) { x.lock = { tab: TAB, at: Date.now() }; });
+    patchJob(j.id, function (x) { x.lock = { tab: TAB, at: Date.now() }; x.dev = DEV; });
     clearInterval(jHb); jHb = setInterval(function () { patchJob(j.id, function (x) { if (x.lock && x.lock.tab === TAB) x.lock.at = Date.now(); }); }, 30000);
     var fatal = null;
     ORDEN.reduce(function (pr, k) {
       return pr.then(function () {
         var cur = job(j.id); if (!cur || cur.estado !== "activo") throw new Error("stop");
-        if (cur.etapas[k].e === "ok") return;
+        var falta = faltan(cur, GM.deck(j.deckId))[k];
+        if (cur.etapas[k].e === "ok" && !falta) return;
         if (fatal) { stage(j.id, k, "error", "No se pudo hacer: " + fatal); return; }
         if (k !== "analisis" && cur.etapas.analisis.e !== "ok") { stage(j.id, k, "error", "Falta el análisis de las diapositivas."); return; }
         stage(j.id, k, "proceso", "");
-        return STAGE_FN[k](cur, GM.deck(j.deckId)).then(function (m) { stage(j.id, k, "ok", m); }, function (e) {
+        return STAGE_FN[k](job(j.id), GM.deck(j.deckId)).then(function (m) {
+          var f2 = faltan(job(j.id), GM.deck(j.deckId))[k];
+          if (f2) stage(j.id, k, "error", "Quedó pendiente: " + f2 + ".");
+          else stage(j.id, k, "ok", m);
+        }, function (e) {
           var msg = (e && e.message) || "Error desconocido.";
           if (e && (e.code === "not_granted" || e.code === "no_ai")) fatal = msg;
           stage(j.id, k, "error", msg);
@@ -865,6 +898,7 @@ var GMX = (function () {
       return pr.then(function () {
         var slides = [], imagenes = [], pend = [], partes = [], fallo = "";
         stage(u.jobId, "lectura", "proceso", "");
+        var hbR = setInterval(function () { patchJob(u.jobId, function (x) { x.lock = { tab: TAB, at: Date.now() }; x.dev = DEV; }); }, 30000);
         return u.files.reduce(function (p2, f, fi) {
           return p2.then(function () {
             if (f.size > 80 * 1024 * 1024) throw new Error("«" + f.name + "» pesa más de 80 MB.");
@@ -894,12 +928,13 @@ var GMX = (function () {
           stage(u.jobId, "lectura", "error", (e && e.message) || "No se pudieron leer los PDF.");
           patchJob(u.jobId, function (x) { x.estado = "error"; x.fin = Date.now(); x.lock = null; });
           aviso({ jobId: u.jobId, tipo: "error", titulo: "«" + u.nombre + "»: no se pudieron leer los PDF", texto: (e && e.message) || "No se pudieron leer los PDF." });
-        }).then(function () { setTimeout(runJobs, 100); });
+        }).then(function () { clearInterval(hbR); setTimeout(runJobs, 100); });
       });
     }, Promise.resolve()).then(function () { return units.map(function (u) { return u.jobId; }); });
   }
   function retryJob(id) {
-    patchJob(id, function (x) { x.estado = "activo"; x.fin = 0; x.lock = null; ORDEN.concat(["publicacion"]).forEach(function (k) { if (x.etapas[k].e !== "ok") x.etapas[k] = { e: "pendiente", m: "" }; }); });
+    var j0 = job(id), F = j0 ? faltan(j0, GM.deck(j0.deckId)) : {};
+    patchJob(id, function (x) { x.estado = "activo"; x.fin = 0; x.lock = null; x.dev = DEV; Object.keys(F).forEach(function (k) { x.etapas[k] = { e: "pendiente", m: "" }; }); ORDEN.concat(["publicacion"]).forEach(function (k) { if (x.etapas[k].e !== "ok") x.etapas[k] = { e: "pendiente", m: "" }; }); });
     var j = job(id); if (j && j.deckId) putDeckFn(j.deckId, function (d) { d.enCola = id; });
     setTimeout(runJobs, 50);
   }
@@ -942,7 +977,8 @@ var GMX = (function () {
     ios: esIOS, instalada: instalada
   };
   var J = {
-    ETAPAS: ETAPAS, push: PUSH, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
+    ETAPAS: ETAPAS, push: PUSH, faltan: function (j) { return faltan(j, j && GM.deck(j.deckId)); }, aqui: function (j) { return j.dev ? j.dev === DEV : !!(j.lock && j.lock.tab === TAB); },
+    traer: function (id) { patchJob(id, function (x) { x.dev = DEV; x.lock = null; }); setTimeout(runJobs, 50); }, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
     live: function (id) { return jLive[id] || ""; }, mine: function (j) { return !!(j && j.lock && j.lock.tab === TAB); },
     pausar: function (id) { patchJob(id, function (x) { if (x.estado === "activo") { x.estado = "pausado"; x.lock = null; } }); jLive[id] = ""; if (window.DC) DC.refresh(); },
     continuar: function (id) { patchJob(id, function (x) { if (x.estado === "pausado") { x.estado = "activo"; x.lock = null; ORDEN.forEach(function (k) { if (x.etapas[k].e === "proceso") x.etapas[k] = { e: "pendiente", m: "" }; }); } }); setTimeout(runJobs, 50); },
