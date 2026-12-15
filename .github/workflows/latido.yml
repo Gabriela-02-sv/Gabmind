@@ -16,5 +16,5 @@ jobs:
           URL=$(grep -o 'url: *"[^"]*"' config.js | sed 's/.*"\(.*\)"/\1/')
           KEY=$(grep -o 'key: *"[^"]*"' config.js | sed 's/.*"\(.*\)"/\1/')
           if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "config.js aún no tiene la conexión"; exit 0; fi
-          curl -sS --fail -X POST "$URL/rest/v1/rpc/latido" -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}'
+          curl -sS --fail -X POST "$URL/rest/v1/rpc/latido" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'
           echo

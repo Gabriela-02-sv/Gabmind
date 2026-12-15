@@ -71,6 +71,6 @@ create policy "archivos_dueno_delete" on storage.objects for delete to authentic
   using (bucket_id = 'archivos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 -- Función liviana para el "latido" semanal (evita la pausa por inactividad). No devuelve datos.
-create or replace function public.latido() returns text language sql security definer set search_path = '' as $$ select 'ok'::text $$;
+create or replace function public.latido() returns text language sql security invoker set search_path = '' as $$ select 'ok'::text $$;
 revoke all on function public.latido() from public;
 grant execute on function public.latido() to anon, authenticated;
