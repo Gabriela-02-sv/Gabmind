@@ -69,15 +69,16 @@ var GMX = (function () {
 
   /* ---------- Preguntas de todas las presentaciones ---------- */
   function questions() {
-    var out = [];
+    var out = [], fix = GM.get("claves", {}) || {};
+    function lock(o) { var c = fix[o.id]; if (c && c.l && (o.alts || []).some(function (a) { return a.l === c.l; })) { o.clave = c.l; o.confirmada = true; var ka = o.alts.filter(function (a) { return a.l === c.l; })[0]; o.r = ka.l + ") " + ka.t; o.estado = "ok"; } return o; }
     GM.decks().forEach(function (dk) { (dk.preguntas || []).forEach(function (q) {
       if (q.info) return; // preguntas que inventaba la IA antes: ya no se usan
       var alts = q.alts || [], key = q.clave || "", ka = alts.filter(function (a) { return a.l === key; })[0];
-      out.push({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: key, exp: q.exp || "", diap: q.diap || 0, tema: q.tema || "General", deck: dk.id, deckName: dk.nombre });
+      out.push(lock({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: key, exp: q.exp || "", diap: q.diap || 0, tema: q.tema || "General", deck: dk.id, deckName: dk.nombre }));
     }); });
     (GM.get("propias", { items: [] }).items || []).forEach(function (q) {
       var alts = q.alts || [], ka = alts.filter(function (x) { return x.l === q.clave; })[0];
-      out.push({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: q.clave || "", exp: q.exp || "", tema: q.tema || "Mis preguntas", deck: "", deckName: q.fuente || "Agregada por ti", mine: true });
+      out.push(lock({ id: q.id, p: q.p, r: alts.length ? (ka ? ka.l + ") " + ka.t : "") : q.r, alts: alts, clave: q.clave || "", exp: q.exp || "", tema: q.tema || "Mis preguntas", deck: "", deckName: q.fuente || "Agregada por ti", mine: true, estado: q.estado || "", importado: !!q.importado }));
     });
     return out;
   }
