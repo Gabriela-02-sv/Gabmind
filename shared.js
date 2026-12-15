@@ -882,6 +882,7 @@ var GMX = (function () {
           });
         }, Promise.resolve()).then(function () {
           if (!slides.some(function (t) { return (t || "").trim(); })) throw new Error("No encontré texto en estos PDF" + (fallo ? " y la IA no pudo leer sus imágenes." : "."));
+          if ((job(u.jobId) || {}).estado === "cancelado") return;
           var dk = { id: GM.uid(), nombre: u.nombre, tipo: "PDF", creado: Date.now(), slides: slides, imagenes: imagenes, imgPend: pend, infos: [], preguntas: [], mapas: [], analisis: null, partes: partes, enCola: u.jobId, pregBuscadas: true, proceso: u.jobId };
           GM.putDeck(dk);
           patchJob(u.jobId, function (x) { x.deckId = dk.id; });
@@ -943,6 +944,9 @@ var GMX = (function () {
   var J = {
     ETAPAS: ETAPAS, push: PUSH, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
     live: function (id) { return jLive[id] || ""; }, mine: function (j) { return !!(j && j.lock && j.lock.tab === TAB); },
+    pausar: function (id) { patchJob(id, function (x) { if (x.estado === "activo") { x.estado = "pausado"; x.lock = null; } }); jLive[id] = ""; if (window.DC) DC.refresh(); },
+    continuar: function (id) { patchJob(id, function (x) { if (x.estado === "pausado") { x.estado = "activo"; x.lock = null; ORDEN.forEach(function (k) { if (x.etapas[k].e === "proceso") x.etapas[k] = { e: "pendiente", m: "" }; }); } }); setTimeout(runJobs, 50); },
+    cancelar: function (id) { var j = job(id); patchJob(id, function (x) { x.estado = "cancelado"; x.fin = Date.now(); x.lock = null; ORDEN.concat(["lectura", "publicacion"]).forEach(function (k) { if (x.etapas[k] && x.etapas[k].e !== "ok") x.etapas[k] = { e: "pendiente", m: "Cancelado por ti." }; }); }); if (j && j.deckId) putDeckFn(j.deckId, function (d) { delete d.enCola; }); jLive[id] = ""; if (window.DC) DC.refresh(); },
     quitar: function (id) { GM.patch("procesos", { items: [] }, function (d) { d.items = (d.items || []).filter(function (j) { return j.id !== id || j.estado === "activo"; }); }); },
     avisos: function () { return GM.get("avisos", { items: [] }).items || []; },
     leer: function (id) { GM.patch("avisos", { items: [] }, function (d) { (d.items || []).forEach(function (a) { if (!id || a.id === id) a.leido = true; }); }); }
