@@ -978,6 +978,7 @@ var GMX = (function () {
   };
   var J = {
     ETAPAS: ETAPAS, push: PUSH, faltan: function (j) { return faltan(j, j && GM.deck(j.deckId)); }, aqui: function (j) { return j.dev ? j.dev === DEV : !!(j.lock && j.lock.tab === TAB); },
+    esteDisp: function (j) { return !!(j && j.dev === DEV); },
     traer: function (id) { patchJob(id, function (x) { x.dev = DEV; x.lock = null; }); setTimeout(runJobs, 50); }, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
     live: function (id) { return jLive[id] || ""; }, mine: function (j) { return !!(j && j.lock && j.lock.tab === TAB); },
     pausar: function (id) { patchJob(id, function (x) { if (x.estado === "activo") { x.estado = "pausado"; x.lock = null; } }); jLive[id] = ""; if (window.DC) DC.refresh(); },
