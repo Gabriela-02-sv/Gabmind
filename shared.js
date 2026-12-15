@@ -265,8 +265,38 @@ var GMX = (function () {
   var ADMIN_RX = /\btemario\b|\bs[íi]labo\b|sub-?[áa]rea|cronograma (del|de) (curso|clases?|m[óo]dulo)|\bbibliograf[íi]a\b|presentaci[óo]n del (curso|m[óo]dulo|docente|ponente|profesor)|\b(nombre|correo|grado|especialidad|cv|hoja de vida) del (docente|profesor|ponente)|\bm[óo]dulo\s+[ivx\d]+\b|objetivos? (del|de la) (curso|clase|sesi[óo]n|m[óo]dulo|presentaci[óo]n)|\(tema \d+(\.\d+)?\)|\bpunto \d+\.\d+ del\b|\btemas? \d+\.\d+\b|datos del curso|^\s*(docentes?|ponentes?|profesora?|lic\.|dra?\.)\s*:|ciclo (semestral|acad[ée]mico)|primeros puestos/i;
   function isAdmin(x) { return ADMIN_RX.test(String(x || "")); }
   /* Quita de una infografía lo administrativo del curso (lo que no se estudia) */
+  /* recorta sin partir palabras: termina en la última oración completa o agrega «…» */
+  function clip(v, n) {
+    var t = String(v == null ? "" : v).replace(/\s+/g, " ").trim(); n = n || 400;
+    if (t.length <= n) return t;
+    var c = t.slice(0, n), m = -1, re = /[.!?;)](?=\s|$)/g, x;
+    while ((x = re.exec(c))) m = x.index + 1;
+    if (m >= n * 0.55) return c.slice(0, m).trim();
+    var sp = c.lastIndexOf(" "); return (sp > n * 0.5 ? c.slice(0, sp) : c).replace(/[\s,;:–—-]+$/, "") + "…";
+  }
+  /* textos guardados antes que quedaron cortados a media palabra: se quita el pedazo suelto */
+  function fixCut(v, cap) {
+    var t = String(v == null ? "" : v).trim();
+    if (!t || t.length < cap - 3 || /[.!?)»"”…:]$/.test(t)) return t;
+    var m = -1, re = /[.!?;)](?=\s)/g, x; while ((x = re.exec(t))) m = x.index + 1;
+    if (m > 0) return t.slice(0, m).trim();
+    var sp = t.lastIndexOf(" "); return (sp > 0 ? t.slice(0, sp) : t).replace(/[\s,;:–—-]+$/, "") + "…";
+  }
+  function infoCortada(info) {
+    if (!info) return false;
+    var c = 0; function k(v, cap) { if (v && fixCut(v, cap) !== String(v).trim()) c++; }
+    k(info.subtitulo, 160); k(info.ojo, 300); k(info.truco, 300);
+    (info.bloques || []).forEach(function (b) { k(b.texto, 500); (b.puntos || []).forEach(function (x) { k(x, 160); }); k(b.cifra_detalle, 120); });
+    if (info.mnemo && info.mnemo.letras) info.mnemo.letras.forEach(function (l) { k(l.detalle, 220); });
+    (info.repaso || []).forEach(function (q) { k(q.p, 200); k(q.r, 160); });
+    return c > 0;
+  }
   function cleanInfo(info) {
     if (!info) return info;
+    info.subtitulo = fixCut(info.subtitulo, 160); info.ojo = fixCut(info.ojo, 300); info.truco = fixCut(info.truco, 300);
+    (info.bloques || []).forEach(function (b) { b.texto = fixCut(b.texto, 500); b.puntos = (b.puntos || []).map(function (x) { return fixCut(x, 160); }); b.cifra_detalle = fixCut(b.cifra_detalle, 120); });
+    if (info.mnemo && info.mnemo.letras) info.mnemo.letras.forEach(function (l) { l.detalle = fixCut(l.detalle, 220); });
+    (info.repaso || []).forEach(function (q) { q.p = fixCut(q.p, 200); q.r = fixCut(q.r, 160); });
     if (isAdmin(info.subtitulo)) info.subtitulo = "";
     info.bloques = (info.bloques || []).filter(function (b) { return !isAdmin(b.titulo); }).map(function (b) {
       if (isAdmin(b.texto)) b.texto = "";
@@ -292,7 +322,7 @@ var GMX = (function () {
       "- Nada que no esté en las diapositivas.\n" + ADMIN_RULE + "- Si TODO el tema es administrativo (por ejemplo, solo la presentación del curso o el temario), devuelve exactamente {\"omitir\":true}.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta, true);
     if (!contentSlides(dk, t.desde, t.hasta)) return Promise.resolve({ omitir: true, key: sumKey(t) }); /* solo preguntas: no lleva resumen */
     return ask(prompt, { modelTier: "default" }).then(function (r) {
-      function s(v, n) { return String(v == null ? "" : v).trim().slice(0, n); }
+      function s(v, n) { return clip(v, Math.round(n * 1.6)); }
       if (r && r.omitir) return { omitir: true, key: sumKey(t) };
       if (!r || !r.idea) throw new Error("La IA no devolvió el resumen. Inténtalo de nuevo.");
       r.puntos = (r.puntos || []).filter(function (x) { return !isAdmin(x); });
@@ -342,7 +372,7 @@ var GMX = (function () {
       "- \"b\" (reverso): respuesta concisa, máx. 22 palabras, con el dato exacto del texto.\n" +
       "- Sin tarjetas repetidas. Nada que no esté en las diapositivas.\n" + ADMIN_RULE + "- Si TODO el tema es administrativo, devuelve {\"cards\":[]}.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
-      var cards = (r && r.cards || []).filter(function (c) { return c && c.f && c.b && !isAdmin(c.f) && !isAdmin(c.b); }).slice(0, 10).map(function (c) { return { id: GM.uid(), tema: sumKey(t), titulo: t.titulo, f: String(c.f).trim().slice(0, 200), b: String(c.b).trim().slice(0, 300) }; });
+      var cards = (r && r.cards || []).filter(function (c) { return c && c.f && c.b && !isAdmin(c.f) && !isAdmin(c.b); }).slice(0, 10).map(function (c) { return { id: GM.uid(), tema: sumKey(t), titulo: t.titulo, f: clip(c.f, 320), b: clip(c.b, 480) }; });
       return cards; /* vacío = tema administrativo, no se crean tarjetas */
     });
   }
@@ -546,11 +576,11 @@ var GMX = (function () {
   function makeSheet(dk, temas, n, total) {
     var from = temas[0].desde, to = temas[temas.length - 1].hasta;
     var titulos = temas.map(function (t) { return t.titulo + (t.subtemas.length ? " (" + t.subtemas.join("; ") + ")" : ""); }).join(" | ");
-    var prompt = RULES + "\n\nTarea: crea UNA hoja de estudio A4 (infografía para repasar) sobre: " + titulos + ".\nElige el estilo con criterio:\n- \"mnemo\": si el contenido es una secuencia o lista que se debe recitar en orden (pasos, criterios, siglas). Incluye una palabra o sigla mnemotécnica cuyas letras salgan del contenido.\n- \"apuntes\": si es teoría larga o conceptual.\n- \"ilustrado\": si hay conceptos, fechas, cifras y clasificaciones.\nDevuelve: {\"estilo\":\"ilustrado|mnemo|apuntes\",\"titulo\":string,\"subtitulo\":string,\"area\":string,\"bloques\":[{\"titulo\":string,\"texto\":string,\"puntos\":[string],\"cifra\":string,\"cifra_detalle\":string}],\"mnemo\":{\"palabra\":string,\"letras\":[{\"letra\":string,\"titulo\":string,\"detalle\":string}]} o null,\"ojo\":string,\"truco\":string,\"repaso\":[{\"p\":string,\"r\":string}]}\nReglas:\n- 3 a 6 bloques; \"cifra\" solo si hay un número, año o dato clave en el texto (si no, cadena vacía).\n- \"ojo\": lo más preguntable para el examen. \"truco\": una forma de recordar, sin inventar datos.\n- \"repaso\": 3 preguntas cortas con su respuesta corta.\n- Todo debe poder comprobarse en las diapositivas.\n" + ADMIN_RULE + "- Si el título de la hoja menciona la presentación o el temario del curso, no lo pongas: titula solo con el contenido.\n\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "» (hoja " + n + " de " + total + "):\n\n" + slidesBlock(dk, from, to, true);
+    var prompt = RULES + "\n\nTarea: crea UNA hoja de estudio A4 (infografía para repasar) sobre: " + titulos + ".\nIMPORTANTE: cada texto debe ser una idea COMPLETA y con sentido, que termine en punto; nunca dejes frases a medias. Sé breve: \"texto\" máx. 60 palabras, cada punto máx. 20 palabras, \"ojo\" y \"truco\" máx. 35 palabras.\nElige el estilo con criterio:\n- \"mnemo\": si el contenido es una secuencia o lista que se debe recitar en orden (pasos, criterios, siglas). Incluye una palabra o sigla mnemotécnica cuyas letras salgan del contenido.\n- \"apuntes\": si es teoría larga o conceptual.\n- \"ilustrado\": si hay conceptos, fechas, cifras y clasificaciones.\nDevuelve: {\"estilo\":\"ilustrado|mnemo|apuntes\",\"titulo\":string,\"subtitulo\":string,\"area\":string,\"bloques\":[{\"titulo\":string,\"texto\":string,\"puntos\":[string],\"cifra\":string,\"cifra_detalle\":string}],\"mnemo\":{\"palabra\":string,\"letras\":[{\"letra\":string,\"titulo\":string,\"detalle\":string}]} o null,\"ojo\":string,\"truco\":string,\"repaso\":[{\"p\":string,\"r\":string}]}\nReglas:\n- 3 a 6 bloques; \"cifra\" solo si hay un número, año o dato clave en el texto (si no, cadena vacía).\n- \"ojo\": lo más preguntable para el examen. \"truco\": una forma de recordar, sin inventar datos.\n- \"repaso\": 3 preguntas cortas con su respuesta corta.\n- Todo debe poder comprobarse en las diapositivas.\n" + ADMIN_RULE + "- Si el título de la hoja menciona la presentación o el temario del curso, no lo pongas: titula solo con el contenido.\n\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "» (hoja " + n + " de " + total + "):\n\n" + slidesBlock(dk, from, to, true);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
       if (!r || !r.titulo) throw new Error("La IA no devolvió la hoja. Inténtalo de nuevo.");
       var est = ["ilustrado", "mnemo", "apuntes"].indexOf(r.estilo) >= 0 ? r.estilo : "ilustrado";
-      function s(v, n) { return String(v == null ? "" : v).slice(0, n || 400); }
+      function s(v, n) { return clip(v, Math.round((n || 400) * 1.6)); }
       var info = {
         id: GM.uid(), estilo: est, titulo: s(r.titulo, 120), subtitulo: s(r.subtitulo, 160), area: s(r.area, 60), desde: from, hasta: to, creado: Date.now(),
         bloques: (r.bloques || []).slice(0, 6).map(function (b) { return { titulo: s(b.titulo, 80), texto: s(b.texto, 500), puntos: (b.puntos || []).slice(0, 7).map(function (x) { return s(x, 160); }), cifra: s(b.cifra, 24), cifra_detalle: s(b.cifra_detalle, 120) }; }),
@@ -565,7 +595,7 @@ var GMX = (function () {
     var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n" + ADMIN_RULE + "\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to, !!sinPreguntas);
     return ask(prompt).then(function (r) {
       if (!r || !r.centro || !r.ramas) throw new Error("La IA no devolvió el mapa. Inténtalo de nuevo.");
-      return { centro: String(r.centro).slice(0, 60), ramas: r.ramas.filter(function (b) { return !isAdmin(b.titulo); }).slice(0, 6).map(function (b) { return { titulo: String(b.titulo || "").slice(0, 60), hijos: (b.hijos || []).filter(function (h) { return !isAdmin(h); }).slice(0, 5).map(function (h) { return String(h).slice(0, 70); }) }; }) };
+      return { centro: clip(r.centro, 90), ramas: r.ramas.filter(function (b) { return !isAdmin(b.titulo); }).slice(0, 6).map(function (b) { return { titulo: clip(b.titulo, 90), hijos: (b.hijos || []).filter(function (h) { return !isAdmin(h); }).slice(0, 5).map(function (h) { return clip(h, 110); }) }; }) };
     });
   }
 
@@ -703,7 +733,7 @@ var GMX = (function () {
       "- \"complemento\": una aclaración breve que ayude a entender, SOLO si hace falta; puede ir más allá de las diapositivas pero NO debe contradecirlas. Si no hace falta, \"\".\n" +
       "- Todo lo demás debe salir de las diapositivas, sin inventar.\n" + ADMIN_RULE + "\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to, true);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
-      function s(v, n) { return String(v == null ? "" : v).trim().slice(0, n); }
+      function s(v, n) { return clip(v, Math.round(n * 1.6)); }
       if (!r) throw new Error("La IA no devolvió el material de repaso.");
       var o = { id: GM.uid(), titulo: temas.map(function (t) { return t.titulo; }).join(" · ").slice(0, 160), desde: from, hasta: to, creado: Date.now(),
         fundamentales: (r.fundamentales || []).map(function (x) { return s(x, 240); }).filter(function (x) { return x && !isAdmin(x); }).slice(0, 8),
@@ -990,5 +1020,5 @@ var GMX = (function () {
   };
 
   return { J: J, dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
-    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, qSlides: qSlides, contentSlides: contentSlides, isAdmin: isAdmin, cleanInfo: cleanInfo, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
+    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, qSlides: qSlides, contentSlides: contentSlides, isAdmin: isAdmin, cleanInfo: cleanInfo, infoCortada: infoCortada, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
 })();
