@@ -936,6 +936,7 @@ var COL = [
 class Component extends DCLogic {
   renderVals() {
     var e = this.props.estilo || "ilustrado", d = this.props.data;
+    if (d && window.GMX && GMX.cleanInfo && window.GM) d = GMX.cleanInfo(GM.clone(d)); /* sin datos administrativos del curso */
     if (!d) return { empty: true };
     var bl = (d.bloques || []).map(function (b, i) {
       var c = COL[i % COL.length], long = (b.texto || "").length + (b.puntos || []).join(" ").length > 260;
@@ -2719,7 +2720,7 @@ class Component extends DCLogic {
       var an = dk.analisis, res = dk.resumenes || [], byKey = {}; res.forEach(function (x) { byKey[key(x)] = x; });
       var gone = !!dk.fuenteEliminada, desc = {}; (dk.resDescartados || []).forEach(function (k) { desc[k] = true; });
       var omit = {}; (dk.resOmitidos || []).forEach(function (k) { omit[k] = true; });
-      var temas = an ? an.temas.filter(function (t) { return byKey[key(t)] || !omit[key(t)]; }) : [], made = temas.filter(function (t) { return byKey[key(t)]; }).length, nDesc = temas.filter(function (t) { return !byKey[key(t)] && desc[key(t)]; }).length, falta = temas.length - made - nDesc;
+      var temas = an ? an.temas.filter(function (t) { return byKey[key(t)] || (!omit[key(t)] && !GMX.isAdmin(t.titulo + " · " + (t.subtemas || []).join(" · "))); }) : [], made = temas.filter(function (t) { return byKey[key(t)]; }).length, nDesc = temas.filter(function (t) { return !byKey[key(t)] && desc[key(t)]; }).length, falta = temas.length - made - nDesc;
       deck = { name: dk.nombre, status: (an ? made + " de " + temas.length + (temas.length === 1 ? " tema con su ultra resumen" : " temas con su ultra resumen") + (nDesc ? " · " + nDesc + (nDesc === 1 ? " eliminado por ti" : " eliminados por ti") : "") : "Esta presentación aún no está organizada en temas. GABMIND lo hace primero y luego crea los resúmenes.") + (gone ? " · El archivo original fue eliminado: se conservan estos resúmenes, pero no se pueden crear nuevos." : ""),
         canAll: !gone && (!an || falta > 0), allLabel: busyAny ? "Creando…" : (!an ? "Organizar y crear resúmenes" : (made ? "Crear los que faltan (" + falta + ")" : "Crear todos (" + falta + ")")),
         makeAll: function () { self.makeAll(dk.id); },

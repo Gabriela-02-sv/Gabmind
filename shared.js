@@ -197,8 +197,23 @@ var GMX = (function () {
     });
   }
   /* Criterio: lo administrativo del curso (presentación del docente, temario, sílabo, objetivos de la clase…) no se estudia */
-  var ADMIN_RX = /\btemario\b|\bs[íi]labo\b|sub-?[áa]rea|cronograma (del|de) (curso|clases?|m[óo]dulo)|\bbibliograf[íi]a\b|presentaci[óo]n del (curso|m[óo]dulo|docente|ponente|profesor)|\b(nombre|correo|grado|especialidad|cv|hoja de vida) del (docente|profesor|ponente)|\bm[óo]dulo\s+[ivx\d]+\b|objetivos? (del|de la) (curso|clase|sesi[óo]n|m[óo]dulo)|^\s*objetivos?\s*:|\(tema \d+(\.\d+)?\)|\bpunto \d+\.\d+ del\b|\btemas? \d+\.\d+\b/i;
+  var ADMIN_RX = /\btemario\b|\bs[íi]labo\b|sub-?[áa]rea|cronograma (del|de) (curso|clases?|m[óo]dulo)|\bbibliograf[íi]a\b|presentaci[óo]n del (curso|m[óo]dulo|docente|ponente|profesor)|\b(nombre|correo|grado|especialidad|cv|hoja de vida) del (docente|profesor|ponente)|\bm[óo]dulo\s+[ivx\d]+\b|objetivos? (del|de la) (curso|clase|sesi[óo]n|m[óo]dulo|presentaci[óo]n)|\(tema \d+(\.\d+)?\)|\bpunto \d+\.\d+ del\b|\btemas? \d+\.\d+\b|datos del curso|^\s*(docentes?|ponentes?|profesora?|lic\.|dra?\.)\s*:|ciclo (semestral|acad[ée]mico)|primeros puestos/i;
   function isAdmin(x) { return ADMIN_RX.test(String(x || "")); }
+  /* Quita de una infografía lo administrativo del curso (lo que no se estudia) */
+  function cleanInfo(info) {
+    if (!info) return info;
+    if (isAdmin(info.subtitulo)) info.subtitulo = "";
+    info.bloques = (info.bloques || []).filter(function (b) { return !isAdmin(b.titulo); }).map(function (b) {
+      if (isAdmin(b.texto)) b.texto = "";
+      b.puntos = (b.puntos || []).filter(function (x) { return !isAdmin(x); });
+      if (isAdmin(b.cifra_detalle) || isAdmin(b.cifra)) { b.cifra = ""; b.cifra_detalle = ""; }
+      return b;
+    }).filter(function (b) { return b.texto || b.puntos.length || b.cifra; });
+    if (info.mnemo && info.mnemo.letras) info.mnemo.letras = info.mnemo.letras.filter(function (l) { return !isAdmin(l.titulo) && !isAdmin(l.detalle); });
+    if (isAdmin(info.ojo)) info.ojo = ""; if (isAdmin(info.truco)) info.truco = "";
+    info.repaso = (info.repaso || []).filter(function (q) { return !isAdmin(q.p) && !isAdmin(q.r); });
+    return info;
+  }
   var ADMIN_RULE = "- CRITERIO: ignora por completo lo administrativo del curso, que NO se pregunta en el SERUMS: presentación del docente o ponente (nombre, grados, cargos, correo), temario, sílabo, áreas y sub-áreas del temario (ENCAPS/CINAP), objetivos de la clase o del curso, número o título del módulo, cronograma, normas de la clase, bibliografía, agradecimientos. Usa solo contenido que se estudia (definiciones, leyes, cifras, criterios, clasificaciones, casos).\n";
   function omitKey(dkId, field, k) { var d2 = GM.deck(dkId); if (!d2) return; d2 = GM.clone(d2); if ((d2[field] || []).indexOf(k) < 0) { d2[field] = (d2[field] || []).concat([k]); GM.putDeck(d2); } }
   /* Ultra resumen de un tema: lo mínimo que hay que saber, solo con lo que dicen las diapositivas */
@@ -229,7 +244,7 @@ var GMX = (function () {
       if (resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
       if (!d.analisis) return true;
       var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (d.resDescartados || []).concat(d.resOmitidos || []).forEach(function (k) { have[k] = true; });
-      return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
+      return d.analisis.temas.some(function (t) { return !have[sumKey(t)] && !isAdmin(t.titulo); });
     })[0];
     if (!dk) { if (resMsg) { resMsg = ""; if (window.DC) DC.refresh(); } autoFlash(); return; }
     resRun = true;
@@ -237,7 +252,7 @@ var GMX = (function () {
     var start = dk.analisis ? Promise.resolve(dk.analisis) : (msg("Organizando «" + dk.nombre + "» en temas…"), analyze(dk).then(function (an) { var d2 = GM.deck(dk.id); if (!d2) throw new Error("x"); d2 = GM.clone(d2); if (!d2.analisis) { d2.analisis = an; GM.putDeck(d2); } return d2.analisis; }));
     start.then(function (an) {
       var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (GM.deck(dk.id).resDescartados || []).concat(GM.deck(dk.id).resOmitidos || []).forEach(function (k) { have[k] = true; });
-      var todo = an.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
+      var todo = an.temas.filter(function (t) { return !have[sumKey(t)] && !isAdmin(t.titulo); }), i = 0, done = 0, stop = false;
       msg("Creando los ultra resúmenes de «" + dk.nombre + "»: 0 de " + todo.length + "…");
       function worker() {
         if (stop || i >= todo.length) return Promise.resolve();
@@ -437,7 +452,7 @@ var GMX = (function () {
   function makeSheet(dk, temas, n, total) {
     var from = temas[0].desde, to = temas[temas.length - 1].hasta;
     var titulos = temas.map(function (t) { return t.titulo + (t.subtemas.length ? " (" + t.subtemas.join("; ") + ")" : ""); }).join(" | ");
-    var prompt = RULES + "\n\nTarea: crea UNA hoja de estudio A4 (infografía para repasar) sobre: " + titulos + ".\nElige el estilo con criterio:\n- \"mnemo\": si el contenido es una secuencia o lista que se debe recitar en orden (pasos, criterios, siglas). Incluye una palabra o sigla mnemotécnica cuyas letras salgan del contenido.\n- \"apuntes\": si es teoría larga o conceptual.\n- \"ilustrado\": si hay conceptos, fechas, cifras y clasificaciones.\nDevuelve: {\"estilo\":\"ilustrado|mnemo|apuntes\",\"titulo\":string,\"subtitulo\":string,\"area\":string,\"bloques\":[{\"titulo\":string,\"texto\":string,\"puntos\":[string],\"cifra\":string,\"cifra_detalle\":string}],\"mnemo\":{\"palabra\":string,\"letras\":[{\"letra\":string,\"titulo\":string,\"detalle\":string}]} o null,\"ojo\":string,\"truco\":string,\"repaso\":[{\"p\":string,\"r\":string}]}\nReglas:\n- 3 a 6 bloques; \"cifra\" solo si hay un número, año o dato clave en el texto (si no, cadena vacía).\n- \"ojo\": lo más preguntable para el examen. \"truco\": una forma de recordar, sin inventar datos.\n- \"repaso\": 3 preguntas cortas con su respuesta corta.\n- Todo debe poder comprobarse en las diapositivas.\n\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "» (hoja " + n + " de " + total + "):\n\n" + slidesBlock(dk, from, to);
+    var prompt = RULES + "\n\nTarea: crea UNA hoja de estudio A4 (infografía para repasar) sobre: " + titulos + ".\nElige el estilo con criterio:\n- \"mnemo\": si el contenido es una secuencia o lista que se debe recitar en orden (pasos, criterios, siglas). Incluye una palabra o sigla mnemotécnica cuyas letras salgan del contenido.\n- \"apuntes\": si es teoría larga o conceptual.\n- \"ilustrado\": si hay conceptos, fechas, cifras y clasificaciones.\nDevuelve: {\"estilo\":\"ilustrado|mnemo|apuntes\",\"titulo\":string,\"subtitulo\":string,\"area\":string,\"bloques\":[{\"titulo\":string,\"texto\":string,\"puntos\":[string],\"cifra\":string,\"cifra_detalle\":string}],\"mnemo\":{\"palabra\":string,\"letras\":[{\"letra\":string,\"titulo\":string,\"detalle\":string}]} o null,\"ojo\":string,\"truco\":string,\"repaso\":[{\"p\":string,\"r\":string}]}\nReglas:\n- 3 a 6 bloques; \"cifra\" solo si hay un número, año o dato clave en el texto (si no, cadena vacía).\n- \"ojo\": lo más preguntable para el examen. \"truco\": una forma de recordar, sin inventar datos.\n- \"repaso\": 3 preguntas cortas con su respuesta corta.\n- Todo debe poder comprobarse en las diapositivas.\n" + ADMIN_RULE + "- Si el título de la hoja menciona la presentación o el temario del curso, no lo pongas: titula solo con el contenido.\n\nDiapositivas " + from + " a " + to + " de «" + dk.nombre + "» (hoja " + n + " de " + total + "):\n\n" + slidesBlock(dk, from, to);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
       if (!r || !r.titulo) throw new Error("La IA no devolvió la hoja. Inténtalo de nuevo.");
       var est = ["ilustrado", "mnemo", "apuntes"].indexOf(r.estilo) >= 0 ? r.estilo : "ilustrado";
@@ -449,14 +464,14 @@ var GMX = (function () {
         ojo: s(r.ojo, 300), truco: s(r.truco, 300),
         repaso: (r.repaso || []).slice(0, 4).map(function (q) { return { p: s(q.p, 200), r: s(q.r, 160) }; })
       };
-      return { info: info, preguntas: [] };
+      return { info: cleanInfo(info), preguntas: [] };
     });
   }
   function makeMap(dk, from, to, titulo) {
-    var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to);
+    var prompt = RULES + "\n\nTarea: crea un mapa mental de las diapositivas indicadas.\nDevuelve: {\"centro\":string,\"ramas\":[{\"titulo\":string,\"hijos\":[string]}]}\n- 3 a 6 ramas, 2 a 5 hijos cortos por rama (máximo 8 palabras cada uno).\n" + ADMIN_RULE + "\n" + (titulo ? "Tema: " + titulo + "\n" : "") + "Diapositivas " + from + " a " + to + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, from, to);
     return ask(prompt).then(function (r) {
       if (!r || !r.centro || !r.ramas) throw new Error("La IA no devolvió el mapa. Inténtalo de nuevo.");
-      return { centro: String(r.centro).slice(0, 60), ramas: r.ramas.slice(0, 6).map(function (b) { return { titulo: String(b.titulo || "").slice(0, 60), hijos: (b.hijos || []).slice(0, 5).map(function (h) { return String(h).slice(0, 70); }) }; }) };
+      return { centro: String(r.centro).slice(0, 60), ramas: r.ramas.filter(function (b) { return !isAdmin(b.titulo); }).slice(0, 6).map(function (b) { return { titulo: String(b.titulo || "").slice(0, 60), hijos: (b.hijos || []).filter(function (h) { return !isAdmin(h); }).slice(0, 5).map(function (h) { return String(h).slice(0, 70); }) }; }) };
     });
   }
 
@@ -496,5 +511,5 @@ var GMX = (function () {
   }
 
   return { dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
-    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, isAdmin: isAdmin, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
+    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, isAdmin: isAdmin, cleanInfo: cleanInfo, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
 })();
