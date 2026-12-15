@@ -196,6 +196,11 @@ var GMX = (function () {
       return next();
     });
   }
+  /* Criterio: lo administrativo del curso (presentación del docente, temario, sílabo, objetivos de la clase…) no se estudia */
+  var ADMIN_RX = /\btemario\b|\bs[íi]labo\b|sub-?[áa]rea|cronograma (del|de) (curso|clases?|m[óo]dulo)|\bbibliograf[íi]a\b|presentaci[óo]n del (curso|m[óo]dulo|docente|ponente|profesor)|\b(nombre|correo|grado|especialidad|cv|hoja de vida) del (docente|profesor|ponente)|\bm[óo]dulo\s+[ivx\d]+\b|objetivos? (del|de la) (curso|clase|sesi[óo]n|m[óo]dulo)|^\s*objetivos?\s*:|\(tema \d+(\.\d+)?\)|\bpunto \d+\.\d+ del\b|\btemas? \d+\.\d+\b/i;
+  function isAdmin(x) { return ADMIN_RX.test(String(x || "")); }
+  var ADMIN_RULE = "- CRITERIO: ignora por completo lo administrativo del curso, que NO se pregunta en el SERUMS: presentación del docente o ponente (nombre, grados, cargos, correo), temario, sílabo, áreas y sub-áreas del temario (ENCAPS/CINAP), objetivos de la clase o del curso, número o título del módulo, cronograma, normas de la clase, bibliografía, agradecimientos. Usa solo contenido que se estudia (definiciones, leyes, cifras, criterios, clasificaciones, casos).\n";
+  function omitKey(dkId, field, k) { var d2 = GM.deck(dkId); if (!d2) return; d2 = GM.clone(d2); if ((d2[field] || []).indexOf(k) < 0) { d2[field] = (d2[field] || []).concat([k]); GM.putDeck(d2); } }
   /* Ultra resumen de un tema: lo mínimo que hay que saber, solo con lo que dicen las diapositivas */
   function makeSummary(dk, t) {
     var prompt = RULES + "\n\nTarea: escribe un ULTRA RESUMEN del tema «" + t.titulo + "» para repasar en 1 minuto antes del examen SERUMS.\n" +
@@ -204,10 +209,14 @@ var GMX = (function () {
       "- \"puntos\": de 3 a 6 puntos, cada uno de máx. 18 palabras, telegráficos. Conserva cifras, leyes, criterios, clasificaciones y definiciones exactas del texto.\n" +
       "- \"clave\": lo más probable que pregunten en el examen sobre este tema (máx. 25 palabras).\n" +
       "- \"recuerda\": una regla o sigla para memorizar SOLO si sale directo del contenido; si no, \"\".\n" +
-      "- Nada que no esté en las diapositivas.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
+      "- Nada que no esté en las diapositivas.\n" + ADMIN_RULE + "- Si TODO el tema es administrativo (por ejemplo, solo la presentación del curso o el temario), devuelve exactamente {\"omitir\":true}.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
       function s(v, n) { return String(v == null ? "" : v).trim().slice(0, n); }
+      if (r && r.omitir) return { omitir: true, key: sumKey(t) };
       if (!r || !r.idea) throw new Error("La IA no devolvió el resumen. Inténtalo de nuevo.");
+      r.puntos = (r.puntos || []).filter(function (x) { return !isAdmin(x); });
+      if (!r.puntos.length || isAdmin(r.idea)) return { omitir: true, key: sumKey(t) };
+      if (isAdmin(r.clave)) r.clave = ""; if (isAdmin(r.recuerda)) r.recuerda = "";
       return { id: GM.uid(), titulo: t.titulo, desde: t.desde, hasta: t.hasta, idea: s(r.idea, 300), puntos: (r.puntos || []).slice(0, 6).map(function (x) { return s(x, 220); }).filter(Boolean), clave: s(r.clave, 300), recuerda: s(r.recuerda, 200), creado: Date.now() };
     });
   }
@@ -219,7 +228,7 @@ var GMX = (function () {
     var dk = GM.decks().filter(function (d) {
       if (resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
       if (!d.analisis) return true;
-      var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (d.resDescartados || []).forEach(function (k) { have[k] = true; });
+      var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (d.resDescartados || []).concat(d.resOmitidos || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
     })[0];
     if (!dk) { if (resMsg) { resMsg = ""; if (window.DC) DC.refresh(); } autoFlash(); return; }
@@ -227,13 +236,14 @@ var GMX = (function () {
     function msg(m) { resMsg = m; if (window.DC) DC.refresh(); }
     var start = dk.analisis ? Promise.resolve(dk.analisis) : (msg("Organizando «" + dk.nombre + "» en temas…"), analyze(dk).then(function (an) { var d2 = GM.deck(dk.id); if (!d2) throw new Error("x"); d2 = GM.clone(d2); if (!d2.analisis) { d2.analisis = an; GM.putDeck(d2); } return d2.analisis; }));
     start.then(function (an) {
-      var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (GM.deck(dk.id).resDescartados || []).forEach(function (k) { have[k] = true; });
+      var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (GM.deck(dk.id).resDescartados || []).concat(GM.deck(dk.id).resOmitidos || []).forEach(function (k) { have[k] = true; });
       var todo = an.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
       msg("Creando los ultra resúmenes de «" + dk.nombre + "»: 0 de " + todo.length + "…");
       function worker() {
         if (stop || i >= todo.length) return Promise.resolve();
         var t = todo[i++];
         return makeSummary(GM.deck(dk.id), t).then(function (r) {
+          if (r.omitir) { omitKey(dk.id, "resOmitidos", r.key); return; }
           var d2 = GM.deck(dk.id); if (!d2) { stop = true; return; } d2 = GM.clone(d2);
           d2.resumenes = (d2.resumenes || []).filter(function (x) { return sumKey(x) !== sumKey(r); }).concat([r]); GM.putDeck(d2);
           done++; msg("Creando los ultra resúmenes de «" + dk.nombre + "»: " + done + " de " + todo.length + "…");
@@ -249,11 +259,10 @@ var GMX = (function () {
       "- Entre 4 y 10 tarjetas, según cuánto contenido haya. Cada tarjeta trata UN solo dato preciso (una definición, cifra, ley, criterio, clasificación, fármaco/dosis, signo).\n" +
       "- \"f\" (frente): pregunta o término corto y concreto, máx. 14 palabras. Nada de preguntas vagas como «¿Qué es importante de…?».\n" +
       "- \"b\" (reverso): respuesta concisa, máx. 22 palabras, con el dato exacto del texto.\n" +
-      "- Sin tarjetas repetidas. Nada que no esté en las diapositivas.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
+      "- Sin tarjetas repetidas. Nada que no esté en las diapositivas.\n" + ADMIN_RULE + "- Si TODO el tema es administrativo, devuelve {\"cards\":[]}.\n\nDiapositivas " + t.desde + " a " + t.hasta + " de «" + dk.nombre + "»:\n\n" + slidesBlock(dk, t.desde, t.hasta);
     return ask(prompt, { modelTier: "default" }).then(function (r) {
-      var cards = (r && r.cards || []).filter(function (c) { return c && c.f && c.b; }).slice(0, 10).map(function (c) { return { id: GM.uid(), tema: sumKey(t), titulo: t.titulo, f: String(c.f).trim().slice(0, 200), b: String(c.b).trim().slice(0, 300) }; });
-      if (!cards.length) throw new Error("No salieron tarjetas de este tema.");
-      return cards;
+      var cards = (r && r.cards || []).filter(function (c) { return c && c.f && c.b && !isAdmin(c.f) && !isAdmin(c.b); }).slice(0, 10).map(function (c) { return { id: GM.uid(), tema: sumKey(t), titulo: t.titulo, f: String(c.f).trim().slice(0, 200), b: String(c.b).trim().slice(0, 300) }; });
+      return cards; /* vacío = tema administrativo, no se crean tarjetas */
     });
   }
   var flRun = false, flMsg = "", flFail = {};
@@ -261,19 +270,20 @@ var GMX = (function () {
     if (flRun || resRun) return;
     var dk = GM.decks().filter(function (d) {
       if (flFail[d.id] || !d.analisis || d.fuenteEliminada || !(d.slides || []).length) return false;
-      var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; }); (d.flDescartados || []).forEach(function (k) { have[k] = true; });
+      var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; }); (d.flDescartados || []).concat(d.flOmitidos || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
     })[0];
     if (!dk) { if (flMsg) { flMsg = ""; if (window.DC) DC.refresh(); } return; }
     flRun = true;
     function msg(m) { flMsg = m; if (window.DC) DC.refresh(); }
-    var have = {}; (dk.flash || []).forEach(function (c) { have[c.tema] = true; }); (dk.flDescartados || []).forEach(function (k) { have[k] = true; });
+    var have = {}; (dk.flash || []).forEach(function (c) { have[c.tema] = true; }); (dk.flDescartados || []).concat(dk.flOmitidos || []).forEach(function (k) { have[k] = true; });
     var todo = dk.analisis.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
     msg("Creando flash cards de «" + dk.nombre + "»: 0 de " + todo.length + " temas…");
     function worker() {
       if (stop || i >= todo.length) return Promise.resolve();
       var t = todo[i++];
       return makeFlash(GM.deck(dk.id), t).then(function (cards) {
+        if (!cards.length) { omitKey(dk.id, "flOmitidos", sumKey(t)); done++; return; }
         var d2 = GM.deck(dk.id); if (!d2) { stop = true; return; } d2 = GM.clone(d2);
         d2.flash = (d2.flash || []).filter(function (c) { return c.tema !== sumKey(t); }).concat(cards); GM.putDeck(d2);
         done++; msg("Creando flash cards de «" + dk.nombre + "»: " + done + " de " + todo.length + " temas…");
@@ -316,7 +326,7 @@ var GMX = (function () {
           if (!q || !q.p || !q.alts || q.alts.length < 2) return;
           var alts = q.alts.slice(0, 8).map(function (a, i) { return { l: "abcdefgh".charAt(i), t: String(a && a.t != null ? a.t : a).slice(0, 400) }; }).filter(function (a) { return a.t.trim(); });
           if (alts.length < 2) return;
-          if (!inSlides(q, alts)) return;
+          if (!inSlides(q, alts) || isAdmin(q.p)) return;
           var k = norm(q.p) + "|" + alts.map(function (a) { return norm(a.t); }).join("|"); if (seen[k]) return; seen[k] = true;
           var origL = q.alts.map(function (a) { return String(a && a.l || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }), cl = String(q.clave || "").toLowerCase().replace(/[^a-z0-9]/g, ""), pos = origL.indexOf(cl);
           if (pos < 0 && /^[a-h]$/.test(cl)) pos = "abcdefgh".indexOf(cl);
@@ -486,5 +496,5 @@ var GMX = (function () {
   }
 
   return { dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
-    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
+    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, isAdmin: isAdmin, omitKey: omitKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
 })();

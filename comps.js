@@ -2686,14 +2686,14 @@ class Component extends DCLogic {
     var self = this, k = dkId + "|" + key(t);
     if (this.state.busy[k]) return Promise.resolve();
     this.setBusy(k, true);
-    return GMX.makeSummary(GM.deck(dkId), t).then(function (r) { self.save(dkId, r); }).catch(function (e) { self.setState({ err: (e && e.message) || "No se pudo crear el resumen." }); throw e; }).then(function () { self.setBusy(k, false); }, function (e) { self.setBusy(k, false); throw e; });
+    return GMX.makeSummary(GM.deck(dkId), t).then(function (r) { if (r.omitir) { GMX.omitKey(dkId, "resOmitidos", r.key); self.say("Ese tema es solo la presentación o el temario del curso; no lleva ultra resumen."); return; } self.save(dkId, r); }).catch(function (e) { self.setState({ err: (e && e.message) || "No se pudo crear el resumen." }); throw e; }).then(function () { self.setBusy(k, false); }, function (e) { self.setBusy(k, false); throw e; });
   }
   makeAll(dkId) {
     var self = this, dk = GM.deck(dkId); if (!dk || GMX.resStatus().run) return;
     this.setState({ err: "" });
     var start = dk.analisis ? Promise.resolve(dk.analisis) : (this.setState({ busyMsg: "Organizando «" + dk.nombre + "» en temas…" }), GMX.analyze(dk).then(function (an) { var d2 = GM.clone(GM.deck(dkId)); d2.analisis = an; GM.putDeck(d2); return an; }));
     start.then(function (an) {
-      var have = {}; (GM.deck(dkId).resumenes || []).forEach(function (x) { have[key(x)] = true; }); (GM.deck(dkId).resDescartados || []).forEach(function (k) { have[k] = true; });
+      var have = {}; (GM.deck(dkId).resumenes || []).forEach(function (x) { have[key(x)] = true; }); (GM.deck(dkId).resDescartados || []).concat(GM.deck(dkId).resOmitidos || []).forEach(function (k) { have[k] = true; });
       var todo = an.temas.filter(function (t) { return !have[key(t)]; }), i = 0, done = 0, stop = false;
       if (!todo.length) { self.setState({ busyMsg: "" }); return; }
       self.setState({ busyMsg: "Creando ultra resúmenes: 0 de " + todo.length + "…" });
@@ -2709,7 +2709,8 @@ class Component extends DCLogic {
     if (dk) {
       var an = dk.analisis, res = dk.resumenes || [], byKey = {}; res.forEach(function (x) { byKey[key(x)] = x; });
       var gone = !!dk.fuenteEliminada, desc = {}; (dk.resDescartados || []).forEach(function (k) { desc[k] = true; });
-      var temas = an ? an.temas : [], made = temas.filter(function (t) { return byKey[key(t)]; }).length, nDesc = temas.filter(function (t) { return !byKey[key(t)] && desc[key(t)]; }).length, falta = temas.length - made - nDesc;
+      var omit = {}; (dk.resOmitidos || []).forEach(function (k) { omit[k] = true; });
+      var temas = an ? an.temas.filter(function (t) { return byKey[key(t)] || !omit[key(t)]; }) : [], made = temas.filter(function (t) { return byKey[key(t)]; }).length, nDesc = temas.filter(function (t) { return !byKey[key(t)] && desc[key(t)]; }).length, falta = temas.length - made - nDesc;
       deck = { name: dk.nombre, status: (an ? made + " de " + temas.length + (temas.length === 1 ? " tema con su ultra resumen" : " temas con su ultra resumen") + (nDesc ? " · " + nDesc + (nDesc === 1 ? " eliminado por ti" : " eliminados por ti") : "") : "Esta presentación aún no está organizada en temas. GABMIND lo hace primero y luego crea los resúmenes.") + (gone ? " · El archivo original fue eliminado: se conservan estos resúmenes, pero no se pueden crear nuevos." : ""),
         canAll: !gone && (!an || falta > 0), allLabel: busyAny ? "Creando…" : (!an ? "Organizar y crear resúmenes" : (made ? "Crear los que faltan (" + falta + ")" : "Crear todos (" + falta + ")")),
         makeAll: function () { self.makeAll(dk.id); } };
