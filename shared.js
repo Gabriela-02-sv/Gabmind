@@ -116,6 +116,70 @@ var GMX = (function () {
     for (var i = 0; i < paras.length; i++) { var ts = paras[i].getElementsByTagName("a:t"), line = ""; for (var j = 0; j < ts.length; j++) line += ts[j].textContent; line = line.replace(/\s+/g, " ").trim(); if (line) out.push(line); }
     return out.join("\n");
   }
+  /* Respuesta correcta marcada con un recuadro rojo en la diapositiva */
+  var MARK = "[Respuesta marcada con recuadro rojo: ";
+  function isRed(r, g, b) { return r >= 170 && g <= 100 && b <= 100; }
+  function hexRed(h) { h = String(h || ""); if (!/^[0-9a-f]{6}$/i.test(h)) return false; return isRed(parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)); }
+  function pptxMarked(xml) {
+    try {
+      var doc = new DOMParser().parseFromString(xml, "application/xml"), sps = doc.getElementsByTagName("p:sp"), boxes = [], texts = [];
+      function kid(el, name) { for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.tagName === name) return c; return null; }
+      for (var i = 0; i < sps.length; i++) {
+        var sp = sps[i], pr = kid(sp, "p:spPr"); if (!pr) continue;
+        var xf = kid(pr, "a:xfrm"), off = xf && kid(xf, "a:off"), ext = xf && kid(xf, "a:ext"); if (!off || !ext) continue;
+        var x = +off.getAttribute("x"), y = +off.getAttribute("y"), w = +ext.getAttribute("cx"), h = +ext.getAttribute("cy");
+        var paras = [], tb = kid(sp, "p:txBody");
+        if (tb) { var ps = tb.getElementsByTagName("a:p"); for (var j = 0; j < ps.length; j++) { var ts = ps[j].getElementsByTagName("a:t"), line = ""; for (var m = 0; m < ts.length; m++) line += ts[m].textContent; paras.push(line.replace(/\s+/g, " ").trim()); } }
+        var ln = kid(pr, "a:ln"), red = false;
+        if (ln && !kid(ln, "a:noFill")) { var sf = kid(ln, "a:solidFill"); if (sf) { var c1 = kid(sf, "a:srgbClr"), c2 = kid(sf, "a:prstClr"); red = (c1 && hexRed(c1.getAttribute("val"))) || (c2 && /^(red|darkRed)$/i.test(c2.getAttribute("val") || "")); } }
+        var hasText = paras.some(function (t) { return t; });
+        if (red && !hasText && w > 0 && h > 0) boxes.push({ x: x, y: y, w: w, h: h });
+        else if (hasText) texts.push({ x: x, y: y, w: w, h: h, paras: paras });
+      }
+      var out = [];
+      boxes.forEach(function (b) {
+        var best = null, bestD = Infinity, cy = b.y + b.h / 2, inside = 0;
+        texts.forEach(function (t) {
+          if (t.x > b.x + b.w || t.x + t.w < b.x) return;
+          var n = t.paras.length;
+          t.paras.forEach(function (line, k) {
+            if (!line) return;
+            var ly = t.y + t.h * (k + 0.5) / n;
+            if (ly < b.y - t.h / (2 * n) || ly > b.y + b.h + t.h / (2 * n)) return;
+            inside++; var dd = Math.abs(ly - cy); if (dd < bestD) { bestD = dd; best = line; }
+          });
+        });
+        if (best && inside <= 2 && out.indexOf(best) < 0) out.push(best); /* un marco grande (borde de la diapositiva) no cuenta */
+      });
+      return out;
+    } catch (e) { return []; }
+  }
+  function pdfMarked(ops, lineYs) {
+    try {
+      var O = pdfjsLib.OPS, ctm = [1, 0, 0, 1, 0, 0], st = [], col = [0, 0, 0], bbox = null, boxes = [], out = [];
+      function mul(a, b) { return [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]; }
+      function pt(m, x, y) { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
+      for (var i = 0; i < ops.fnArray.length; i++) {
+        var f = ops.fnArray[i], a = ops.argsArray[i];
+        if (f === O.save) st.push({ ctm: ctm, col: col });
+        else if (f === O.restore) { var s0 = st.pop(); if (s0) { ctm = s0.ctm; col = s0.col; } }
+        else if (f === O.transform) ctm = mul(ctm, a);
+        else if (f === O.setStrokeRGBColor) col = [a[0], a[1], a[2]];
+        else if (f === O.constructPath) { var mm = a && a[2]; if (mm && mm.length === 4) { var p1 = pt(ctm, mm[0], mm[2]), p2 = pt(ctm, mm[1], mm[3]); /* pdf.js: [minX, maxX, minY, maxY] */ bbox = [Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]), Math.max(p1[0], p2[0]), Math.max(p1[1], p2[1])]; } else bbox = null; }
+        else if ((f === O.stroke || f === O.closeStroke || f === O.fillStroke || f === O.eoFillStroke || f === O.closeFillStroke || f === O.closeEOFillStroke) && bbox) {
+          if (isRed(col[0], col[1], col[2]) && bbox[2] - bbox[0] > 20 && bbox[3] - bbox[1] > 6) boxes.push(bbox);
+          bbox = null;
+        }
+      }
+      boxes.forEach(function (b) {
+        var best = null, bestD = Infinity, cy = (b[1] + b[3]) / 2, inside = 0;
+        lineYs.forEach(function (L) { if (L.y < b[1] - 2 || L.y > b[3] + 2 || L.x > b[2] || L.x2 < b[0]) return; inside++; var dd = Math.abs(L.y - cy); if (dd < bestD) { bestD = dd; best = L.t; } });
+        if (best && inside <= 2 && out.indexOf(best) < 0) out.push(best);
+      });
+      return out;
+    } catch (e) { return []; }
+  }
+  function withMarks(t, marks) { return marks.length ? t + "\n" + marks.map(function (m) { return MARK + m + "]"; }).join("\n") : t; }
   /* Imágenes: se achican a JPEG (máx. 1568 px) antes de mandarlas a la IA */
   function shrink(blob) {
     if (!window.createImageBitmap) return Promise.resolve(blob);
@@ -136,7 +200,7 @@ var GMX = (function () {
         var num = n.match(/\d+/)[0], notes = zip.file("ppt/notesSlides/notesSlide" + num + ".xml"), rels = zip.file("ppt/slides/_rels/slide" + num + ".xml.rels");
         return Promise.all([zip.file(n).async("string"), notes ? notes.async("string") : Promise.resolve(""), rels ? rels.async("string") : Promise.resolve("")]).then(function (r) {
           if (onStep) onStep(i + 1, names.length);
-          var t = xmlText(r[0]), nt = r[1] ? xmlText(r[1]).replace(/^\d+$/gm, "").trim() : "", media = [];
+          var t = withMarks(xmlText(r[0]), pptxMarked(r[0])), nt = r[1] ? xmlText(r[1]).replace(/^\d+$/gm, "").trim() : "", media = [];
           // solo las imágenes que de verdad aparecen en la diapositiva (r:embed)
           var used = {}; (r[0].match(/r:embed="[^"]+"/g) || []).forEach(function (m) { used[m.slice(9, -1)] = true; });
           (r[2].match(/<Relationship [^>]*>/g) || []).forEach(function (rel) {
@@ -181,10 +245,11 @@ var GMX = (function () {
         i++; if (i > n) { pages.imgs = imgs; return Promise.resolve(pages); }
         var num = i;
         return pdf.getPage(num).then(function (pg) { return Promise.all([pg.getTextContent(), pg.getOperatorList().catch(function () { return null; })]); }).then(function (r) {
-          var tc = r[0], ops = r[1], lines = [], last = null, line = "";
-          tc.items.forEach(function (it) { var y = it.transform ? Math.round(it.transform[5]) : 0; if (last !== null && Math.abs(y - last) > 2) { if (line.trim()) lines.push(line.trim()); line = ""; } line += it.str + (it.hasEOL ? " " : ""); last = y; });
-          if (line.trim()) lines.push(line.trim());
-          var txt = lines.join("\n").replace(/[ \t]+/g, " ");
+          var tc = r[0], ops = r[1], lines = [], last = null, line = "", lys = [], lx = 0, lx2 = 0;
+          function flush() { if (line.trim()) { lines.push(line.trim()); lys.push({ y: last, x: lx, x2: lx2, t: line.replace(/[ \t]+/g, " ").trim() }); } line = ""; }
+          tc.items.forEach(function (it) { var y = it.transform ? Math.round(it.transform[5]) : 0, x = it.transform ? it.transform[4] : 0; if (last !== null && Math.abs(y - last) > 2) flush(); if (!line) { lx = x; lx2 = x; } lx = Math.min(lx, x); lx2 = Math.max(lx2, x + (it.width || 0)); line += it.str + (it.hasEOL ? " " : ""); last = y; });
+          flush();
+          var txt = withMarks(lines.join("\n").replace(/[ \t]+/g, " "), ops && pdfjsLib.OPS ? pdfMarked(ops, lys) : []);
           var hasImg = false;
           if (ops && pdfjsLib.OPS) { var O = pdfjsLib.OPS; hasImg = ops.fnArray.some(function (f) { return f === O.paintImageXObject || f === O.paintJpegXObject || f === O.paintInlineImageXObject; }); }
           pages.push(txt);
@@ -326,13 +391,24 @@ var GMX = (function () {
       var altCov = alts.map(function (a) { return cover(a.t); });
       return altCov.filter(function (c) { return c >= 0.7; }).length >= Math.ceil(alts.length * 0.75);
     }
+    /* Si la diapositiva trae una alternativa con recuadro rojo, esa es la clave (sin adivinar) */
+    function markedAlt(q, alts) {
+      var n = parseInt(q.diap, 10) || 0, txt = "";
+      if (n > 0) for (var i = Math.max(1, n - 1); i <= Math.min(dk.slides.length, n + 1); i++) txt += "\n" + (dk.slides[i - 1] || "");
+      var marks = [], re = /\[Respuesta marcada con recuadro rojo: ([^\]\n]+)\]/g, m; while ((m = re.exec(txt))) marks.push(m[1]);
+      if (!marks.length) return "";
+      function strip(x) { return wordsOf(String(x).replace(/^\s*([a-h]|\d)\s*[.)\-:]\s*/i, "")).join(" "); }
+      var hit = [];
+      alts.forEach(function (a) { var at = strip(a.t); if (!at) return; marks.forEach(function (mm) { var mt = strip(mm); if (mt && (mt === at || (at.length > 6 && mt.indexOf(at) >= 0) || (mt.length > 6 && at.indexOf(mt) >= 0))) if (hit.indexOf(a.l) < 0) hit.push(a.l); }); });
+      return hit.length === 1 ? hit[0] : "";
+    }
     function one(g) {
       var prompt = "Eres el asistente de GABMIND (examen SERUMS, Perú). Abajo está el texto de unas diapositivas de clase (las líneas [Texto de imagen] vienen de fotos de la diapositiva).\n" +
         "Tarea: COPIA las preguntas de opción múltiple que YA ESTÁN escritas en estas diapositivas, con sus alternativas.\n" +
         "Reglas estrictas:\n- NO crees, inventes, completes ni reformules preguntas. Si una diapositiva no trae una pregunta con alternativas, no devuelvas nada de ella.\n" +
         "- Copia el enunciado y cada alternativa tal cual (puedes corregir solo espacios o saltos de línea rotos).\n" +
         "- Solo preguntas con 2 o más alternativas (a, b, c, d, e o 1, 2, 3…). Usa letras minúsculas a, b, c… en el orden en que aparecen.\n" +
-        "- \"clave\": la letra correcta SOLO si la diapositiva la indica (por ejemplo «Rpta: c», «Respuesta: B», «Clave: d», una alternativa marcada o señalada como correcta). Si no se indica, deja \"\". No la deduzcas.\n" +
+        "- \"clave\": la letra correcta SOLO si la diapositiva la indica (por ejemplo «Rpta: c», «Respuesta: B», «Clave: d», una alternativa marcada o señalada como correcta). Una línea «[Respuesta marcada con recuadro rojo: …]» significa que en la diapositiva esa alternativa está dentro de un rectángulo rojo: ESA es la correcta. Si no se indica, deja \"\". No la deduzcas.\n" +
         "- \"explicacion\": solo si la diapositiva trae una explicación o sustento de la respuesta; si no, \"\".\n" +
         "- \"tema\": 1 a 4 palabras del tema de la pregunta.\n" +
         "Responde SOLO JSON: {\"preguntas\":[{\"diap\":number,\"p\":string,\"alts\":[{\"l\":string,\"t\":string}],\"clave\":string,\"explicacion\":string,\"tema\":string}]}. Si no hay ninguna, {\"preguntas\":[]}.\n\n" + g.join("\n\n");
@@ -345,6 +421,7 @@ var GMX = (function () {
           var k = norm(q.p) + "|" + alts.map(function (a) { return norm(a.t); }).join("|"); if (seen[k]) return; seen[k] = true;
           var origL = q.alts.map(function (a) { return String(a && a.l || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }), cl = String(q.clave || "").toLowerCase().replace(/[^a-z0-9]/g, ""), pos = origL.indexOf(cl);
           if (pos < 0 && /^[a-h]$/.test(cl)) pos = "abcdefgh".indexOf(cl);
+          var mk = markedAlt(q, alts); if (mk) pos = "abcdefgh".indexOf(mk);
           found.push({ id: GM.uid(), diap: parseInt(q.diap, 10) || 0, p: String(q.p).slice(0, 1200), alts: alts, clave: pos >= 0 && pos < alts.length ? alts[pos].l : "", exp: String(q.explicacion || "").slice(0, 800), tema: String(q.tema || "General").slice(0, 60) });
         });
       });
@@ -377,7 +454,7 @@ var GMX = (function () {
             if (!blobs.length) return;
             var prompt = "Eres el asistente de estudio de GABMIND (examen SERUMS, Perú). Te paso " + (blobs.length === 1 ? "una imagen" : blobs.length + " imágenes") + " de la diapositiva " + (k + 1) + " de una clase.\n" +
               "Texto que ya tiene la diapositiva (puede estar vacío):\n«" + String(copy[k] || "").slice(0, 1500) + "»\n\n" +
-              "1) Transcribe TODO el texto legible de las imágenes, tal cual, en orden de lectura (si es una tabla, fila por fila con « | »; si es un esquema, cada recuadro en una línea con flechas «→»). No inventes ni completes lo que no se lee.\n" +
+              "1) Transcribe TODO el texto legible de las imágenes, tal cual, en orden de lectura (si es una tabla, fila por fila con « | »; si es un esquema, cada recuadro en una línea con flechas «→»). No inventes ni completes lo que no se lee. Si una alternativa está encerrada en un rectángulo o recuadro rojo, agrega al final una línea así: «[Respuesta marcada con recuadro rojo: <texto de esa alternativa>]».\n" +
               "2) Decide si ese contenido sirve para estudiar (definiciones, datos, cifras, leyes, clasificaciones, tablas, esquemas) o si es decorativo (foto sin texto, logo, portada, imagen ilustrativa).\n" +
               "Responde SOLO JSON: {\"texto\":string,\"tipo\":\"texto\"|\"tabla\"|\"esquema\"|\"foto\"|\"logo\"|\"decorativa\",\"importante\":boolean,\"motivo\":string (máx. 15 palabras)}";
             return sample.json(prompt, { images: blobs, modelTier: "quick" }).then(function (r) {
