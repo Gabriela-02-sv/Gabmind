@@ -825,7 +825,7 @@ var GMX = (function () {
     jLive[id] = "";
   }
   function owned(j) {
-    if (j.dev && j.dev !== DEV) return false;
+    if (j.dev && j.dev !== DEV) return Date.now() - ((j.lock && j.lock.at) || 0) > 180000;
     if (!j.dev) return !!(j.lock && j.lock.tab === TAB);
     return !j.lock || j.lock.tab === TAB || Date.now() - (j.lock.at || 0) > 90000;
   }
