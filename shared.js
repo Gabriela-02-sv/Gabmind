@@ -902,8 +902,46 @@ var GMX = (function () {
     var j = job(id); if (j && j.deckId) putDeckFn(j.deckId, function (d) { d.enCola = id; });
     setTimeout(runJobs, 50);
   }
+  /* avisos al celular y la tablet (Web Push): solo en la versión de GitHub con sesión iniciada */
+  var VAPID = "BGa9oTSP6ICG1qaRcSvz0szzP63DrKPGV9jw386W372lpeMPeswHk_9TzdcPxAZ0enFE854ERbEuqKorfFCdndc";
+  function b64u(t) { var p = "=".repeat((4 - t.length % 4) % 4), r = atob((t + p).replace(/-/g, "+").replace(/_/g, "/")), o = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) o[i] = r.charCodeAt(i); return o; }
+  function esIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
+  function instalada() { try { return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; } catch (e) { return false; } }
+  function dispositivo() { var u = navigator.userAgent; return /iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(u) ? "iPhone" : /Android/.test(u) ? (/Mobile/.test(u) ? "Celular Android" : "Tablet Android") : /Windows/.test(u) ? "PC Windows" : /Mac/.test(u) ? "Mac" : "Otro"; }
+  var PUSH = {
+    /* "claude" (link de Claude), "sin" (navegador sin soporte), "instalar" (iPhone/iPad: falta agregar a inicio), "bloqueado", "off", "on" */
+    estado: function () {
+      if (!(window.GMCLOUD && window.GMCLOUD.user)) return Promise.resolve("claude");
+      if (!("serviceWorker" in navigator)) return Promise.resolve("sin");
+      if (!("PushManager" in window) || !window.Notification) return Promise.resolve(esIOS() && !instalada() ? "instalar" : "sin");
+      if (Notification.permission === "denied") return Promise.resolve("bloqueado");
+      return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) { return sub && Notification.permission === "granted" ? "on" : "off"; }, function () { return "off"; });
+    },
+    activar: function () {
+      return Notification.requestPermission().then(function (perm) {
+        if (perm !== "granted") throw new Error(perm === "denied" ? "Bloqueaste las notificaciones. Actívalas en los ajustes del navegador para GABMIND." : "No diste permiso para las notificaciones.");
+        return navigator.serviceWorker.ready;
+      }).then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (s) { return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID) }); });
+      }).then(function (sub) {
+        var j = sub.toJSON();
+        return window.GMCLOUD.sb.from("push_subs").upsert({ endpoint: j.endpoint, sub: j, dispositivo: dispositivo() }, { onConflict: "endpoint" }).then(function (r) { if (r.error) throw new Error("No se pudo guardar este dispositivo: " + r.error.message); return "on"; });
+      });
+    },
+    desactivar: function () {
+      return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+        if (!sub) return "off";
+        var ep = sub.endpoint;
+        return sub.unsubscribe().then(function () { return window.GMCLOUD.sb.from("push_subs").delete().eq("endpoint", ep); }).then(function () { return "off"; });
+      });
+    },
+    prueba: function () {
+      return navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification("GABMIND", { body: "Así te llegarán los avisos cuando tu material esté listo.", icon: "icon-192.png", badge: "icon-192.png", tag: "gm-prueba" }); });
+    },
+    ios: esIOS, instalada: instalada
+  };
   var J = {
-    ETAPAS: ETAPAS, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
+    ETAPAS: ETAPAS, push: PUSH, jobs: jobs, job: job, start: startPdfs, run: runJobs, retry: retryJob, running: function () { return jRun; },
     live: function (id) { return jLive[id] || ""; }, mine: function (j) { return !!(j && j.lock && j.lock.tab === TAB); },
     quitar: function (id) { GM.patch("procesos", { items: [] }, function (d) { d.items = (d.items || []).filter(function (j) { return j.id !== id || j.estado === "activo"; }); }); },
     avisos: function () { return GM.get("avisos", { items: [] }).items || []; },

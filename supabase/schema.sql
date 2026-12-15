@@ -74,3 +74,27 @@ create policy "archivos_dueno_delete" on storage.objects for delete to authentic
 create or replace function public.latido() returns text language sql security invoker set search_path = '' as $$ select 'ok'::text $$;
 revoke all on function public.latido() from public;
 grant execute on function public.latido() to anon, authenticated;
+
+-- ============================================================
+-- Avisos al celular y la tablet (Web Push) · 2026-12-15
+-- Cada dispositivo guarda su suscripción (solo la dueña la ve).
+-- Cuando cambia la fila 'avisos' de public.datos, un trigger manda
+-- los avisos nuevos a la Edge Function "push" (supabase/functions/push).
+-- Las claves VAPID y el token viven en Vault (gm_vapid_pub, gm_vapid_priv,
+-- gm_push_token); nunca en el repositorio. No se usa service_role.
+-- ============================================================
+create extension if not exists pg_net with schema extensions;
+create table if not exists public.push_subs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  endpoint text not null unique,
+  sub jsonb not null,
+  dispositivo text,
+  creado_en timestamptz not null default now()
+);
+alter table public.push_subs enable row level security;
+create policy "push_subs ver propias" on public.push_subs for select to authenticated using (user_id = (select auth.uid()));
+create policy "push_subs crear propias" on public.push_subs for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "push_subs editar propias" on public.push_subs for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "push_subs borrar propias" on public.push_subs for delete to authenticated using (user_id = (select auth.uid()));
+-- función gm_priv.avisar_push() + trigger datos_avisos_push: ver migración "avisos_push" en el proyecto.
