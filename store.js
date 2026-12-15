@@ -69,7 +69,10 @@ var GM = (function () {
 
   /* ---- Puente: la versión de Claude usa el Supabase de Gabi a través de su conector ---- */
   var SUPA = { project: "poaerysnwvfndcpuhgtz", user: "8d7cc97a-5c94-4175-ab9b-2c8a87a40a00", server: "Supabase" };
-  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false;
+  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false, mcpDirty = {}, mcpLast = {}, mcpTry = {};
+  /* presentaciones grandes (cientos de diapositivas): se manda solo la parte que cambió, no todo el PDF otra vez */
+  function fhash(x) { var t = JSON.stringify(x === undefined ? null : x), h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h * 16777619) >>> 0; } return t.length + ":" + h; }
+  function fields(v) { var o = {}; if (v && typeof v === "object" && !Array.isArray(v)) Object.keys(v).forEach(function (f) { o[f] = fhash(v[f]); }); return o; }
   function lit(str) { var tag; do { tag = "gm" + Math.random().toString(36).slice(2, 10); } while (str.indexOf("$" + tag + "$") >= 0); return "$" + tag + "$" + str + "$" + tag + "$"; }
   function mcpSql(q) {
     return window.claude.use("mcp").then(function (m) {
@@ -93,9 +96,21 @@ var GM = (function () {
     mcpBusy[k] = true;
     var v = k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k];
     var uid = "'" + SUPA.user + "'::uuid";
-    var q = v === undefined ? "delete from public.datos where user_id = " + uid + " and k = " + lit(k) + ";"
+    var last = mcpLast[k], now = v && typeof v === "object" && !Array.isArray(v) ? fields(v) : null, q = null;
+    if (v !== undefined && k.indexOf("deck_") === 0 && last && now) {
+      var cambia = {}, quita = [];
+      Object.keys(now).forEach(function (f) { if (now[f] !== last[f]) cambia[f] = v[f]; });
+      Object.keys(last).forEach(function (f) { if (!(f in now)) quita.push(f); });
+      if (!Object.keys(cambia).length && !quita.length) { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } return; }
+      q = "update public.datos set v = (v || " + lit(JSON.stringify(cambia)) + "::jsonb)" + quita.map(function (f) { return " - " + lit(f); }).join("") + ", actualizado_en = now() where user_id = " + uid + " and k = " + lit(k) + " returning k;";
+    }
+    if (!q) q = v === undefined ? "delete from public.datos where user_id = " + uid + " and k = " + lit(k) + ";"
       : "insert into public.datos (user_id, k, v, actualizado_en) values (" + uid + ", " + lit(k) + ", " + lit(JSON.stringify(v)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now();";
-    mcpSql(q).then(function () { GM.supaSave = Date.now(); GM.supaError = ""; }, function (e) { GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); })
+    mcpSql(q).then(function (rows) {
+      if (/^update /.test(q) && Array.isArray(rows) && !rows.length) { mcpLast[k] = null; throw new Error("fila no encontrada"); }
+      mcpLast[k] = now; mcpDirty[k] = false; mcpTry[k] = 0; GM.supaSave = Date.now(); GM.supaError = "";
+    }, function (e) { mcpDirty[k] = true; GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); throw e; })
+      .then(null, function () { mcpTry[k] = (mcpTry[k] || 0) + 1; if (mcpDirty[k] && !mcpAgain[k] && mcpTry[k] <= 6) setTimeout(function () { mcpWrite(k); }, 15000 * mcpTry[k]); })
       .then(function () { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } });
   }
   function mcpPull(first) {
@@ -114,7 +129,8 @@ var GM = (function () {
           Object.keys(decks).forEach(function (k) { if (!(k in nk) || firstMerge) { nk[k] = decks[k]; setTimeout(function () { mcpWrite("deck_" + k); }, 0); } });
           if (firstMerge) { nd.supaSync = { unido: Date.now() }; setTimeout(function () { mcpWrite("supaSync"); }, 0); }
         }
-        var busy = Object.keys(mcpBusy).filter(function (k) { return mcpBusy[k]; });
+        rows.forEach(function (r) { if (r && r.k && r.k.indexOf("deck_") === 0) { if (!mcpDirty[r.k]) mcpLast[r.k] = fields(typeof r.v === "string" ? JSON.parse(r.v) : r.v); } });
+        var busy = Object.keys(mcpBusy).filter(function (k) { return mcpBusy[k] || mcpDirty[k]; });
         busy.forEach(function (k) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; });
         var changed = JSON.stringify(nd) !== JSON.stringify(d) || JSON.stringify(nk) !== JSON.stringify(decks);
         if (changed) {
