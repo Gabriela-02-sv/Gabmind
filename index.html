@@ -38,14 +38,14 @@
 </div>
 <div id="app"><div id="gm-boot">Cargando GABMIND…</div></div>
 <script src="lib/morphdom-umd.min.js"></script>
-<script src="rt.js?v=20261215211922"></script>
-<script src="store.js?v=20261215211922"></script>
-<script src="shared.js?v=20261215211922"></script>
-<script src="importq.js?v=20261215211922"></script>
-<script src="comps.js?v=20261215211922"></script>
+<script src="rt.js?v=20261215212033"></script>
+<script src="store.js?v=20261215212033"></script>
+<script src="shared.js?v=20261215212033"></script>
+<script src="importq.js?v=20261215212033"></script>
+<script src="comps.js?v=20261215212033"></script>
 <script src="lib/supabase.js"></script>
-<script src="config.js?v=20261215211922"></script>
-<script src="cloud.js?v=20261215211922"></script>
-<script>if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js")});</script>
+<script src="config.js?v=20261215212033"></script>
+<script src="cloud.js?v=20261215212033"></script>
+<script>if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js").then(function(r){r.update()});var _h=!!navigator.serviceWorker.controller,_d=false;navigator.serviceWorker.addEventListener("controllerchange",function(){if(_h&&!_d){_d=true;location.reload()}});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")navigator.serviceWorker.getRegistration().then(function(r){r&&r.update()})})});</script>
 </body>
 </html>
