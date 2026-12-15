@@ -188,10 +188,10 @@ var GM = (function () {
     get: function (k, def) { var v = d[k]; return v === undefined ? clone(def) : v; },
     put: put,
     patch: function (k, def, fn) { var v = clone(d[k]); if (v === undefined || v === null) v = clone(def); var r = fn(v); put(k, r === undefined ? v : r); },
-    decks: function () { return Object.keys(decks).map(function (k) { return decks[k]; }).filter(Boolean).sort(function (a, b) { return (b.creado || 0) - (a.creado || 0); }); },
-    deck: function (id) { return decks[id] || null; },
+    decks: function () { return Object.keys(decks).map(function (k) { return decks[k]; }).filter(function (x) { return x && !x.eliminado; }).sort(function (a, b) { return (b.creado || 0) - (a.creado || 0); }); },
+    deck: function (id) { var x = decks[id]; return x && !x.eliminado ? x : null; },
     putDeck: function (dk) { put("deck_" + dk.id, dk); },
-    delDeck: function (id) { delete decks[id]; lsSet("deck_" + id, undefined); writeDb("deck_" + id); mcpWrite("deck_" + id); DC.refresh(); },
+    delDeck: function (id) { var x = decks[id]; if (!x) return; put("deck_" + id, { id: id, nombre: x.nombre, eliminado: Date.now() }); },
     today: todayStr, uid: uidGen, clone: clone,
     exportAll: function () { return { app: "GABMIND", v: 1, fecha: new Date().toISOString(), datos: clone(d), decks: clone(decks) }; },
     importAll: function (o) {
