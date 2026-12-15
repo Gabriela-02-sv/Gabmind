@@ -13,7 +13,37 @@ var GM = (function () {
 
   function loadLocal() { lsKeys().forEach(function (k) { var v = lsGet(k); if (v !== undefined) ingest(k, v); }); }
 
+  function sbWrite(k) {
+    var C = window.GMCLOUD;
+    if (writing[k]) { again[k] = true; return; }
+    writing[k] = true;
+    var v = k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k];
+    var q = v === undefined ? C.sb.from("datos").delete().eq("user_id", C.user.id).eq("k", k)
+      : C.sb.from("datos").upsert({ user_id: C.user.id, k: k, v: v, actualizado_en: new Date().toISOString() });
+    q.then(function (r) { if (r.error) throw r.error; GM.lastSave = Date.now(); GM.saveError = ""; })
+      .then(null, function (e) { GM.saveError = (e && e.message) || "error"; console.error("No se pudo guardar", k, e); })
+      .then(function () { writing[k] = false; if (again[k]) { again[k] = false; sbWrite(k); } DC.refresh(); });
+  }
+  function sbStart(finish) {
+    var C = window.GMCLOUD;
+    C.sb.from("datos").select("k,v").then(function (r) {
+      if (r.error) { console.error(r.error); finish("local"); return; }
+      var rows = r.data || [];
+      if (rows.length) {
+        lsKeys().forEach(function (k) { lsSet(k, undefined); });
+        d = {}; decks = {};
+        rows.forEach(function (row) { ingest(row.k, row.v); lsSet(row.k, row.v); });
+        mode = "nube";
+      } else {
+        mode = "nube";
+        Object.keys(d).forEach(sbWrite); Object.keys(decks).forEach(function (k) { sbWrite("deck_" + k); });
+      }
+      finish("nube");
+    }, function (e) { console.error(e); finish("local"); });
+  }
+
   function writeDb(k) {
+    if (mode === "nube" && window.GMCLOUD && window.GMCLOUD.user) return sbWrite(k);
     if (!db || mode !== "nube") return;
     if (writing[k]) { again[k] = true; return; }
     writing[k] = true;
@@ -31,6 +61,7 @@ var GM = (function () {
     var done = false;
     function finish(m) { if (done) return; done = true; mode = m; cb(); }
     var timer = setTimeout(function () { finish(Object.keys(d).length ? "local" : "local"); }, 10000);
+    if (window.GMCLOUD && window.GMCLOUD.user) { clearTimeout(timer); sbStart(finish); return; }
     if (!window.claude || !window.claude.use) { clearTimeout(timer); finish("local"); return; }
     Promise.all([window.claude.use("db"), window.claude.use("user")]).then(function (r) {
       db = r[0]; var user = r[1];

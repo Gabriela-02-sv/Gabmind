@@ -9,6 +9,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="GABMIND">
 <meta name="claude:search" content="GABMIND es una app de estudio personal para preparar un examen de salud: subes tus presentaciones y la app arma infografías, preguntas de repaso y mapas mentales, con pomodoro, planificador, calendario y logros. Tiene una mascota en pixel art que vive en un cuarto isométrico, a la que alimentas y vistes con lo que ganas estudiando, y minijuegos con límite diario.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,13 +21,30 @@
 </style>
 </head>
 <body>
+<div id="gm-auth" style="display:none;position:fixed;inset:0;z-index:50;place-items:center;padding:20px;background:linear-gradient(160deg,#4A1C24,#7A1F3D 55%,#1E3250);font-family:'Times New Roman',Times,serif">
+  <form id="gm-auth-form" style="box-sizing:border-box;width:100%;max-width:380px;background:#FFFFFF;border-radius:24px;padding:28px 24px;box-shadow:0 20px 50px rgba(0,0,0,.35);color:#2E1A22">
+    <div style="display:flex;align-items:center;gap:10px"><img src="icon-192.png" alt="" width="44" height="44" style="border-radius:12px"><span style="font-size:28px;color:#7A1F3D;font-weight:700">GABMIND</span></div>
+    <h1 id="gm-auth-title" style="margin:18px 0 4px;font-weight:400;font-size:26px">Inicia sesión</h1>
+    <p style="margin:0 0 16px;font-size:14px;color:#6E5560">Usa el mismo correo en tu laptop, tablet y celular.</p>
+    <label style="display:block;font-size:14px;color:#5C1530">Correo<input id="gm-auth-email" type="email" autocomplete="email" required style="box-sizing:border-box;display:block;width:100%;margin-top:4px;min-height:46px;border:1px solid #E6D3CE;border-radius:12px;padding:10px 12px;font:16px 'Times New Roman',Times,serif"></label>
+    <label id="gm-auth-pass-row" style="display:block;margin-top:12px;font-size:14px;color:#5C1530">Contraseña<input id="gm-auth-pass" type="password" autocomplete="current-password" style="box-sizing:border-box;display:block;width:100%;margin-top:4px;min-height:46px;border:1px solid #E6D3CE;border-radius:12px;padding:10px 12px;font:16px 'Times New Roman',Times,serif"></label>
+    <div id="gm-auth-msg" role="status" aria-live="polite" style="min-height:20px;margin-top:10px;font-size:14px"></div>
+    <button id="gm-auth-go" type="submit" style="width:100%;margin-top:8px;min-height:48px;border:0;border-radius:14px;background:#7A1F3D;color:#FFFFFF;font:600 17px 'Times New Roman',Times,serif;cursor:pointer">Entrar</button>
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button id="gm-auth-alt" type="button" style="border:0;background:none;color:#7A1F3D;font:15px 'Times New Roman',Times,serif;text-decoration:underline;cursor:pointer;padding:6px 0">¿Primera vez? Crea tu cuenta</button>
+      <button id="gm-auth-forgot" type="button" style="border:0;background:none;color:#6E5560;font:14px 'Times New Roman',Times,serif;text-decoration:underline;cursor:pointer;padding:6px 0">Olvidé mi contraseña</button>
+    </div>
+  </form>
+</div>
 <div id="app"><div id="gm-boot">Cargando GABMIND…</div></div>
 <script src="lib/morphdom-umd.min.js"></script>
 <script src="rt.js"></script>
 <script src="store.js"></script>
 <script src="shared.js"></script>
 <script src="comps.js"></script>
-<script src="boot.js"></script>
+<script src="lib/supabase.js"></script>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
 <script>if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js")});</script>
 </body>
 </html>

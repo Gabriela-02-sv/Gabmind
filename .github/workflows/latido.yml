@@ -1,0 +1,20 @@
+name: Latido semanal de Supabase
+# Hace una consulta liviana cada semana para que el plan gratis no pause el proyecto por inactividad.
+on:
+  schedule:
+    - cron: "0 14 * * 1,4"   # lunes y jueves, 9:00 a. m. hora de Lima
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  latido:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Consultar Supabase
+        run: |
+          URL=$(grep -o 'url: *"[^"]*"' config.js | sed 's/.*"\(.*\)"/\1/')
+          KEY=$(grep -o 'key: *"[^"]*"' config.js | sed 's/.*"\(.*\)"/\1/')
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "config.js aún no tiene la conexión"; exit 0; fi
+          curl -sS --fail -X POST "$URL/rest/v1/rpc/latido" -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}'
+          echo
