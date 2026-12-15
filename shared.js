@@ -289,6 +289,18 @@ var GMX = (function () {
     if (cur.length) groups.push(cur);
     var found = [], seen = {}, idx = 0, done = 0, err = null;
     function norm(x) { return String(x).toLowerCase().replace(/[^a-záéíóúñü0-9]/g, ""); }
+    /* Verificación: la pregunta tiene que estar escrita en la diapositiva (o sus vecinas). Si no, se descarta. */
+    function wordsOf(x) { return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ]+/g, " ").split(" ").filter(function (w) { return w.length >= 3; }); }
+    function inSlides(q, alts) {
+      var n = parseInt(q.diap, 10) || 0, txt = "";
+      if (n > 0) for (var i = Math.max(1, n - 1); i <= Math.min(dk.slides.length, n + 1); i++) txt += " " + (dk.slides[i - 1] || "");
+      else txt = dk.slides.join(" ");
+      var have = {}; wordsOf(txt).forEach(function (w) { have[w] = 1; });
+      function cover(str) { var ws = wordsOf(str); if (!ws.length) return 1; return ws.filter(function (w) { return have[w]; }).length / ws.length; }
+      if (cover(q.p) < 0.8) return false;
+      var altCov = alts.map(function (a) { return cover(a.t); });
+      return altCov.filter(function (c) { return c >= 0.7; }).length >= Math.ceil(alts.length * 0.75);
+    }
     function one(g) {
       var prompt = "Eres el asistente de GABMIND (examen SERUMS, Perú). Abajo está el texto de unas diapositivas de clase (las líneas [Texto de imagen] vienen de fotos de la diapositiva).\n" +
         "Tarea: COPIA las preguntas de opción múltiple que YA ESTÁN escritas en estas diapositivas, con sus alternativas.\n" +
@@ -304,6 +316,7 @@ var GMX = (function () {
           if (!q || !q.p || !q.alts || q.alts.length < 2) return;
           var alts = q.alts.slice(0, 8).map(function (a, i) { return { l: "abcdefgh".charAt(i), t: String(a && a.t != null ? a.t : a).slice(0, 400) }; }).filter(function (a) { return a.t.trim(); });
           if (alts.length < 2) return;
+          if (!inSlides(q, alts)) return;
           var k = norm(q.p) + "|" + alts.map(function (a) { return norm(a.t); }).join("|"); if (seen[k]) return; seen[k] = true;
           var origL = q.alts.map(function (a) { return String(a && a.l || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }), cl = String(q.clave || "").toLowerCase().replace(/[^a-z0-9]/g, ""), pos = origL.indexOf(cl);
           if (pos < 0 && /^[a-h]$/.test(cl)) pos = "abcdefgh".indexOf(cl);
