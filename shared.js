@@ -218,7 +218,7 @@ var GMX = (function () {
     var dk = GM.decks().filter(function (d) {
       if (resFail[d.id] || !(d.slides || []).some(function (x) { return (x || "").trim(); })) return false;
       if (!d.analisis) return true;
-      var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; });
+      var have = {}; (d.resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (d.resDescartados || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
     })[0];
     if (!dk) { if (resMsg) { resMsg = ""; if (window.DC) DC.refresh(); } autoFlash(); return; }
@@ -226,7 +226,7 @@ var GMX = (function () {
     function msg(m) { resMsg = m; if (window.DC) DC.refresh(); }
     var start = dk.analisis ? Promise.resolve(dk.analisis) : (msg("Organizando «" + dk.nombre + "» en temas…"), analyze(dk).then(function (an) { var d2 = GM.deck(dk.id); if (!d2) throw new Error("x"); d2 = GM.clone(d2); if (!d2.analisis) { d2.analisis = an; GM.putDeck(d2); } return d2.analisis; }));
     start.then(function (an) {
-      var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; });
+      var have = {}; (GM.deck(dk.id).resumenes || []).forEach(function (x) { have[sumKey(x)] = true; }); (GM.deck(dk.id).resDescartados || []).forEach(function (k) { have[k] = true; });
       var todo = an.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
       msg("Creando los ultra resúmenes de «" + dk.nombre + "»: 0 de " + todo.length + "…");
       function worker() {
@@ -259,14 +259,14 @@ var GMX = (function () {
   function autoFlash() {
     if (flRun || resRun) return;
     var dk = GM.decks().filter(function (d) {
-      if (flFail[d.id] || !d.analisis) return false;
-      var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; });
+      if (flFail[d.id] || !d.analisis || d.fuenteEliminada || !(d.slides || []).length) return false;
+      var have = {}; (d.flash || []).forEach(function (c) { have[c.tema] = true; }); (d.flDescartados || []).forEach(function (k) { have[k] = true; });
       return d.analisis.temas.some(function (t) { return !have[sumKey(t)]; });
     })[0];
     if (!dk) { if (flMsg) { flMsg = ""; if (window.DC) DC.refresh(); } return; }
     flRun = true;
     function msg(m) { flMsg = m; if (window.DC) DC.refresh(); }
-    var have = {}; (dk.flash || []).forEach(function (c) { have[c.tema] = true; });
+    var have = {}; (dk.flash || []).forEach(function (c) { have[c.tema] = true; }); (dk.flDescartados || []).forEach(function (k) { have[k] = true; });
     var todo = dk.analisis.temas.filter(function (t) { return !have[sumKey(t)]; }), i = 0, done = 0, stop = false;
     msg("Creando flash cards de «" + dk.nombre + "»: 0 de " + todo.length + " temas…");
     function worker() {
@@ -454,6 +454,23 @@ var GMX = (function () {
     return t;
   }
 
-  return { P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
-    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () { return { run: flRun, msg: flMsg }; }, sumKey: sumKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
+  /* Eliminar solo el archivo de origen: se borra el texto de las diapositivas, se conservan los materiales */
+  function dropSource(id) {
+    var d = GM.deck(id); if (!d || d.fuenteEliminada) return false;
+    d = GM.clone(d);
+    d.fuenteEliminada = { fecha: Date.now(), diapositivas: (d.slides || []).length, imagenes: (d.imagenes || []).length };
+    d.slides = []; d.imagenes = []; d.imgPend = []; d.pregBuscadas = true;
+    GM.putDeck(d); return true;
+  }
+  /* Categoría automática por nombre: «Investigación 1», «Investigación 2»… → «Investigación» */
+  function categoria(nombre) {
+    var n = String(nombre || "").trim(), m = /^(.*?\D)[\s_.\-#]*(?:(?:n[°º]|nro\.?|no\.)\s*)?(\d+)\s*$/i.exec(n);
+    var base = m && m[1].replace(/[\s_.\-#]+$/, "").trim(), num = m ? parseInt(m[2], 10) : null;
+    if (!base || base.length < 2) { base = n; num = null; }
+    var key = base.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+    return { nombre: base, key: key, num: num };
+  }
+
+  return { dropSource: dropSource, categoria: categoria, P: P, S: S, questions: questions, mindi: mindi, mindiSave: mindiSave, clamp: clamp, pad: pad, LIMIT: LIMIT, gameSec: gameSec, gameAdd: gameAdd,
+    readFile: readFile, readImages: readImages, extractQuestions: extractQuestions, makeSummary: makeSummary, autoSummaries: autoSummaries, resStatus: function () { return { run: resRun, msg: resMsg }; }, makeFlash: makeFlash, autoFlash: autoFlash, flashStatus: function () {   return { run: flRun, msg: flMsg }; }, sumKey: sumKey, analyze: analyze, makeSheet: makeSheet, makeMap: makeMap, totals: totals, streak: streak, DAY: DAY };
 })();
