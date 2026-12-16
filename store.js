@@ -92,32 +92,82 @@ var GM = (function () {
       try { return JSON.parse(body); } catch (e) { var i = body.indexOf("["), j = body.lastIndexOf("]"); return i >= 0 && j > i ? JSON.parse(body.slice(i, j + 1)) : []; }
     });
   }
+  /* textos grandes (clases de cientos de diapositivas): se guardan y se leen por partes */
+  var PIEZA = 250000;
+  function U() { return "'" + SUPA.user + "'::uuid"; }
+  function bigFields(v) { var out = []; if (v && typeof v === "object" && !Array.isArray(v)) Object.keys(v).forEach(function (f) { if (Array.isArray(v[f]) && JSON.stringify(v[f]).length > PIEZA) out.push(f); }); return out; }
+  function appendField(k, f, arr) {
+    var chunks = [], cur = [], size = 0;
+    arr.forEach(function (x) { var n = JSON.stringify(x).length + 1; if (cur.length && size + n > PIEZA) { chunks.push(cur); cur = []; size = 0; } cur.push(x); size += n; });
+    if (cur.length) chunks.push(cur);
+    return chunks.reduce(function (pr, c) {
+      return pr.then(function () {
+        return mcpSql("update public.datos set v = jsonb_set(v, array[" + lit(f) + "], coalesce(v->" + lit(f) + ", '[]'::jsonb) || " + lit(JSON.stringify(c)) + "::jsonb), actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k;").then(function (rows) { if (Array.isArray(rows) && !rows.length) throw new Error("fila no encontrada"); });
+      });
+    }, Promise.resolve());
+  }
   function mcpWrite(k) {
     if (!mcpOn) return;
     if (mcpBusy[k]) { mcpAgain[k] = true; return; }
     mcpBusy[k] = true;
     var v = k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k];
-    var uid = "'" + SUPA.user + "'::uuid";
-    var last = mcpLast[k], now = v && typeof v === "object" && !Array.isArray(v) ? fields(v) : null, q = null;
+    var last = mcpLast[k], now = v && typeof v === "object" && !Array.isArray(v) ? fields(v) : null, q = null, grandes = [];
     if (v !== undefined && k.indexOf("deck_") === 0 && last && now) {
       var cambia = {}, quita = [];
       Object.keys(now).forEach(function (f) { if (now[f] !== last[f]) cambia[f] = v[f]; });
       Object.keys(last).forEach(function (f) { if (!(f in now)) quita.push(f); });
       if (!Object.keys(cambia).length && !quita.length) { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } return; }
-      q = "update public.datos set v = (v || " + lit(JSON.stringify(cambia)) + "::jsonb)" + quita.map(function (f) { return " - " + lit(f); }).join("") + ", actualizado_en = now() where user_id = " + uid + " and k = " + lit(k) + " returning k;";
+      Object.keys(cambia).forEach(function (f) { if (Array.isArray(cambia[f]) && JSON.stringify(cambia[f]).length > PIEZA) { grandes.push(f); cambia[f] = []; } });
+      q = "update public.datos set v = (v || " + lit(JSON.stringify(cambia)) + "::jsonb)" + quita.map(function (f) { return " - " + lit(f); }).join("") + ", actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k;";
     }
-    if (!q) q = v === undefined ? "delete from public.datos where user_id = " + uid + " and k = " + lit(k) + ";"
-      : "insert into public.datos (user_id, k, v, actualizado_en) values (" + uid + ", " + lit(k) + ", " + lit(JSON.stringify(v)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now();";
+    if (!q && v !== undefined) {
+      grandes = bigFields(v);
+      var base = v; if (grandes.length) { base = {}; Object.keys(v).forEach(function (f) { base[f] = grandes.indexOf(f) >= 0 ? [] : v[f]; }); }
+      q = "insert into public.datos (user_id, k, v, actualizado_en) values (" + U() + ", " + lit(k) + ", " + lit(JSON.stringify(base)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now();";
+    }
+    if (!q) q = "delete from public.datos where user_id = " + U() + " and k = " + lit(k) + ";";
     mcpSql(q).then(function (rows) {
       if (/^update /.test(q) && Array.isArray(rows) && !rows.length) { mcpLast[k] = null; throw new Error("fila no encontrada"); }
+      return grandes.reduce(function (pr, f) { return pr.then(function () { return appendField(k, f, v[f]); }); }, Promise.resolve());
+    }).then(function () {
       mcpLast[k] = now; mcpDirty[k] = false; mcpTry[k] = 0; GM.supaSave = Date.now(); GM.supaError = "";
-    }, function (e) { mcpDirty[k] = true; GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); throw e; })
+    }, function (e) { mcpDirty[k] = true; if (grandes.length) mcpLast[k] = null; GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); throw e; })
       .then(null, function () { mcpTry[k] = (mcpTry[k] || 0) + 1; if (mcpDirty[k] && !mcpAgain[k] && mcpTry[k] <= 6) setTimeout(function () { mcpWrite(k); }, 15000 * mcpTry[k]); })
       .then(function () { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } });
   }
+  function one(rows, key) { var r = Array.isArray(rows) && rows[0] ? rows[0][key] : null; return typeof r === "string" ? JSON.parse(r) : r; }
+  function readBig(k) {
+    var K = lit(k);
+    return mcpSql("select key, length(value::text) n, case when jsonb_typeof(value) = 'array' then jsonb_array_length(value) else -1 end c from public.datos, jsonb_each(v) where user_id = " + U() + " and k = " + K + ";").then(function (meta) {
+      var smallF = meta.filter(function (m) { return m.n <= PIEZA || m.c < 0; }).map(function (m) { return m.key; }), bigF = meta.filter(function (m) { return m.n > PIEZA && m.c >= 0; });
+      var obj = {};
+      var p0 = smallF.length ? mcpSql("select jsonb_object_agg(key, value) o from public.datos, jsonb_each(v) where user_id = " + U() + " and k = " + K + " and key in (" + smallF.map(lit).join(",") + ");").then(function (rows) { obj = one(rows, "o") || {}; }) : Promise.resolve();
+      return bigF.reduce(function (pr, m) {
+        return pr.then(function () {
+          var step = Math.max(1, Math.floor(m.c * PIEZA / m.n)), arr = [], a = 1;
+          function next() {
+            if (a > m.c) { obj[m.key] = arr; return; }
+            var b = a + step - 1;
+            return mcpSql("select jsonb_agg(e order by i) a from public.datos, jsonb_array_elements(v->" + lit(m.key) + ") with ordinality t(e, i) where user_id = " + U() + " and k = " + K + " and i between " + a + " and " + b + ";").then(function (rows) { arr = arr.concat(one(rows, "a") || []); a = b + 1; return next(); });
+          }
+          return next();
+        });
+      }, p0).then(function () { return obj; });
+    });
+  }
+  function mcpReadAll() {
+    return mcpSql("select k, length(v::text) n from public.datos where user_id = " + U() + ";").then(function (meta) {
+      if (!Array.isArray(meta)) throw new Error("respuesta rara");
+      var groups = [], cur = [], size = 0, big = [], rows = [];
+      meta.forEach(function (m) { if (m.n > PIEZA) big.push(m.k); else { if (cur.length && size + m.n > PIEZA) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
+      if (cur.length) groups.push(cur);
+      var pr = groups.reduce(function (p, g) { return p.then(function () { return mcpSql("select k, v from public.datos where user_id = " + U() + " and k in (" + g.map(lit).join(",") + ");").then(function (r) { if (!Array.isArray(r)) throw new Error("respuesta rara"); rows = rows.concat(r); }); }); }, Promise.resolve());
+      return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { rows.push({ k: k, v: v }); }); }); }, pr).then(function () { return rows; });
+    });
+  }
   function mcpPull(first) {
     if (mcpPulling) return; mcpPulling = true;
-    return mcpSql("select k, v from public.datos where user_id = '" + SUPA.user + "'::uuid;").then(function (rows) {
+    return mcpReadAll().then(function (rows) {
       mcpPulling = false;
       if (!Array.isArray(rows)) throw new Error("respuesta rara");
       var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = "";
