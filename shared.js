@@ -880,6 +880,8 @@ var GMX = (function () {
   }
   function runJobs() {
     if (jRun || !GM.get("perfil", {}).creado) return;
+    /* sin IA aquí (versión de GitHub): no toma procesos; los sigue el link de Claude */
+    if (!(window.claude && window.claude.use) || window.GMCLOUD) return;
     /* lectura interrumpida (se cerró la app con los PDF a medio leer): no se puede seguir sin los archivos */
     jobs().forEach(function (j) { if (j.estado === "activo" && !j.deckId && j.etapas.lectura.e !== "ok" && j.dev === DEV && owned(j) && !(j.lock && j.lock.tab === TAB)) {
       stage(j.id, "lectura", "error", "Se cerró GABMIND mientras se leían los PDF, y sin los archivos no puedo seguir. Vuelve a subirlos.");
