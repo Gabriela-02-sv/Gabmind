@@ -71,7 +71,7 @@ var GM = (function () {
 
   /* ---- Puente: la versión de Claude usa el Supabase de Gabi a través de su conector ---- */
   var SUPA = { project: "poaerysnwvfndcpuhgtz", user: "8d7cc97a-5c94-4175-ab9b-2c8a87a40a00", server: "Supabase" };
-  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false, mcpDirty = {}, mcpLast = {}, mcpTry = {};
+  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false, mcpDirty = {}, mcpLast = {}, mcpTry = {}, mcpMeta = {}, mcpFails = 0;
   /* presentaciones grandes (cientos de diapositivas): se manda solo la parte que cambió, no todo el PDF otra vez */
   function fhash(x) { var t = JSON.stringify(x === undefined ? null : x), h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h * 16777619) >>> 0; } return t.length + ":" + h; }
   function fields(v) { var o = {}; if (v && typeof v === "object" && !Array.isArray(v)) Object.keys(v).forEach(function (f) { o[f] = fhash(v[f]); }); return o; }
@@ -102,7 +102,7 @@ var GM = (function () {
     if (cur.length) chunks.push(cur);
     return chunks.reduce(function (pr, c) {
       return pr.then(function () {
-        return mcpSql("update public.datos set v = jsonb_set(v, array[" + lit(f) + "], coalesce(v->" + lit(f) + ", '[]'::jsonb) || " + lit(JSON.stringify(c)) + "::jsonb), actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k;").then(function (rows) { if (Array.isArray(rows) && !rows.length) throw new Error("fila no encontrada"); });
+        return mcpSql("update public.datos set v = jsonb_set(v, array[" + lit(f) + "], coalesce(v->" + lit(f) + ", '[]'::jsonb) || " + lit(JSON.stringify(c)) + "::jsonb), actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k, actualizado_en::text ts;").then(function (rows) { if (Array.isArray(rows) && !rows.length) throw new Error("fila no encontrada"); stamp(k, rows); });
       });
     }, Promise.resolve());
   }
@@ -118,16 +118,17 @@ var GM = (function () {
       Object.keys(last).forEach(function (f) { if (!(f in now)) quita.push(f); });
       if (!Object.keys(cambia).length && !quita.length) { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } return; }
       Object.keys(cambia).forEach(function (f) { if (Array.isArray(cambia[f]) && JSON.stringify(cambia[f]).length > PIEZA) { grandes.push(f); cambia[f] = []; } });
-      q = "update public.datos set v = (v || " + lit(JSON.stringify(cambia)) + "::jsonb)" + quita.map(function (f) { return " - " + lit(f); }).join("") + ", actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k;";
+      q = "update public.datos set v = (v || " + lit(JSON.stringify(cambia)) + "::jsonb)" + quita.map(function (f) { return " - " + lit(f); }).join("") + ", actualizado_en = now() where user_id = " + U() + " and k = " + lit(k) + " returning k, actualizado_en::text ts;";
     }
     if (!q && v !== undefined) {
       grandes = bigFields(v);
       var base = v; if (grandes.length) { base = {}; Object.keys(v).forEach(function (f) { base[f] = grandes.indexOf(f) >= 0 ? [] : v[f]; }); }
-      q = "insert into public.datos (user_id, k, v, actualizado_en) values (" + U() + ", " + lit(k) + ", " + lit(JSON.stringify(base)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now();";
+      q = "insert into public.datos (user_id, k, v, actualizado_en) values (" + U() + ", " + lit(k) + ", " + lit(JSON.stringify(base)) + "::jsonb, now()) on conflict (user_id, k) do update set v = excluded.v, actualizado_en = now() returning k, actualizado_en::text ts;";
     }
     if (!q) q = "delete from public.datos where user_id = " + U() + " and k = " + lit(k) + ";";
     mcpSql(q).then(function (rows) {
       if (/^update /.test(q) && Array.isArray(rows) && !rows.length) { mcpLast[k] = null; throw new Error("fila no encontrada"); }
+      if (/^delete /.test(q)) delete mcpMeta[k]; else stamp(k, rows);
       return grandes.reduce(function (pr, f) { return pr.then(function () { return appendField(k, f, v[f]); }); }, Promise.resolve());
     }).then(function () {
       mcpLast[k] = now; mcpDirty[k] = false; mcpTry[k] = 0; GM.supaSave = Date.now(); GM.supaError = "";
@@ -135,6 +136,7 @@ var GM = (function () {
       .then(null, function () { mcpTry[k] = (mcpTry[k] || 0) + 1; if (mcpDirty[k] && !mcpAgain[k] && mcpTry[k] <= 6) setTimeout(function () { mcpWrite(k); }, 15000 * mcpTry[k]); })
       .then(function () { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } });
   }
+  function stamp(k, rows) { if (Array.isArray(rows) && rows[0] && rows[0].ts) mcpMeta[k] = rows[0].ts; }
   function one(rows, key) { var r = Array.isArray(rows) && rows[0] ? rows[0][key] : null; return typeof r === "string" ? JSON.parse(r) : r; }
   function readBig(k) {
     var K = lit(k);
@@ -155,14 +157,22 @@ var GM = (function () {
       }, p0).then(function () { return obj; });
     });
   }
+  /* solo se vuelve a leer lo que cambió en tu cuenta desde la última vez (así cada actualización es una consulta pequeña) */
   function mcpReadAll() {
-    return mcpSql("select k, length(v::text) n from public.datos where user_id = " + U() + ";").then(function (meta) {
+    return mcpSql("select k, length(v::text) n, actualizado_en::text ts from public.datos where user_id = " + U() + ";").then(function (meta) {
       if (!Array.isArray(meta)) throw new Error("respuesta rara");
-      var groups = [], cur = [], size = 0, big = [], rows = [];
-      meta.forEach(function (m) { if (m.n > PIEZA) big.push(m.k); else { if (cur.length && size + m.n > PIEZA) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
+      var groups = [], cur = [], size = 0, big = [], rows = [], have = {};
+      meta.forEach(function (m) {
+        var lk = m.k.indexOf("deck_") === 0 ? decks[m.k.slice(5)] : d[m.k];
+        if (m.ts && mcpMeta[m.k] === m.ts && lk !== undefined) { rows.push({ k: m.k, v: lk, same: true }); return; }
+        have[m.k] = m.ts;
+        if (m.n > PIEZA) big.push(m.k); else { if (cur.length && size + m.n > PIEZA) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
       if (cur.length) groups.push(cur);
       var pr = groups.reduce(function (p, g) { return p.then(function () { return mcpSql("select k, v from public.datos where user_id = " + U() + " and k in (" + g.map(lit).join(",") + ");").then(function (r) { if (!Array.isArray(r)) throw new Error("respuesta rara"); rows = rows.concat(r); }); }); }, Promise.resolve());
-      return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { rows.push({ k: k, v: v }); }); }); }, pr).then(function () { return rows; });
+      return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { rows.push({ k: k, v: v }); }); }); }, pr).then(function () {
+        rows.forEach(function (r) { if (!r.same && have[r.k]) r.t = have[r.k]; });
+        return rows;
+      });
     });
   }
   function mcpPull(first) {
@@ -170,7 +180,8 @@ var GM = (function () {
     return mcpReadAll().then(function (rows) {
       mcpPulling = false;
       if (!Array.isArray(rows)) throw new Error("respuesta rara");
-      var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = "";
+      var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = ""; GM.supaLoading = false; mcpFails = 0;
+      rows.forEach(function (r) { if (r && r.t) mcpMeta[r.k] = r.t; });
       if (rows.length) {
         var nd = {}, nk = {};
         rows.forEach(function (r) { if (r && r.k) { var v = typeof r.v === "string" ? JSON.parse(r.v) : r.v; if (r.k.indexOf("deck_") === 0) nk[r.k.slice(5)] = v; else nd[r.k] = v; } });
@@ -196,10 +207,15 @@ var GM = (function () {
         if (!(d.supaSync && d.supaSync.unido)) { d.supaSync = { unido: Date.now() }; lsSet("supaSync", d.supaSync); writeDb("supaSync"); }
         Object.keys(d).forEach(mcpWrite); Object.keys(decks).forEach(function (k) { mcpWrite("deck_" + k); });
       }
-    }).then(null, function (e) { mcpPulling = false; GM.pullErr = (e && e.message) || "sin conexión"; console.warn("Supabase no disponible aquí", e && e.message); });
+    }).then(null, function (e) {
+      mcpPulling = false; GM.pullErr = (e && e.message) || "sin conexión"; console.warn("Supabase no disponible aquí", e && e.message, e && e.stack);
+      if (!mcpOn) { mcpFails++; if (mcpFails <= 6) setTimeout(function () { if (!mcpOn) mcpPull(true); }, 3000 * mcpFails); else GM.supaLoading = false; }
+      DC.refresh();
+    });
   }
   function mcpInit() {
     if (!window.claude || !window.claude.use || window.GMCLOUD) return;
+    GM.supaLoading = true; DC.refresh();
     mcpPull(true);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && mcpOn) mcpPull(false); });
   }
@@ -234,10 +250,9 @@ var GM = (function () {
           var cloudHas = snap.docs.length > 0;
           if (cloudHas) {
             // la nube manda: reemplaza la copia local
-            lsKeys().forEach(function (k) { lsSet(k, undefined); });
-            d = fresh; decks = fdecks;
-            Object.keys(d).forEach(function (k) { lsSet(k, d[k]); });
-            Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); });
+            // (sin borrar lo que no esté ahí: las clases grandes viven en tu cuenta de Supabase y se traen enseguida)
+            Object.keys(fresh).forEach(function (k) { d[k] = fresh[k]; lsSet(k, d[k]); });
+            Object.keys(fdecks).forEach(function (k) { decks[k] = fdecks[k]; lsSet("deck_" + k, decks[k]); });
           }
           if (!(snap.metadata && snap.metadata.fromCache)) {
             clearTimeout(timer);

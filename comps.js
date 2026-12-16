@@ -1699,7 +1699,7 @@ class Component extends DCLogic {
 
     /* estado de guardado */
     var cloud = GM.mode === "nube";
-    var saveLabel = GM.supaError ? "No se pudo guardar en tu cuenta · se reintentará (no cierres GABMIND)" : cloud ? (GM.saveError && !GM.supa ? "No se pudo guardar el último cambio · se reintentará" : "Tu progreso se guarda en tu cuenta") : "Guardado solo en este navegador";
+    var saveLabel = GM.supaLoading ? "Trayendo tu material de tu cuenta… (las clases grandes tardan un poquito)" : (window.claude && !window.GMCLOUD && !GM.supa && GM.pullErr) ? "No pude traer tu material de tu cuenta · toca «Actualizar» (no subas nada todavía)" : GM.supaError ? "No se pudo guardar en tu cuenta · se reintentará (no cierres GABMIND)" : cloud ? (GM.saveError && !GM.supa ? "No se pudo guardar el último cambio · se reintentará" : "Tu progreso se guarda en tu cuenta") : "Guardado solo en este navegador";
 
     /* PPTs */
     var liveDecks = decks.filter(function (p) { return !p.fuenteEliminada; });
@@ -1983,7 +1983,7 @@ class Component extends DCLogic {
     };
 
     return {
-      saveLabel: saveLabel, saveBg: cloud && !GM.saveError && !GM.supaError ? "#EEF5EF" : "#FFF6E9", saveFg: cloud && !GM.saveError && !GM.supaError ? "#2F6B3A" : "#6B4210", saveBd: cloud && !GM.saveError ? "#BFDFC4" : "#E8C98E",
+      saveLabel: saveLabel, saveBg: cloud && !GM.saveError && !GM.supaError && !GM.supaLoading ? "#EEF5EF" : "#FFF6E9", saveFg: cloud && !GM.saveError && !GM.supaError && !GM.supaLoading ? "#2F6B3A" : "#6B4210", saveBd: cloud && !GM.saveError ? "#BFDFC4" : "#E8C98E",
       needsSetup: !perfil.creado, ready: !!perfil.creado, nombre: nombre, hasNombre: !!nombre, noNombre: !nombre, homeSub: homeSub, minHoy: td.min || 0, pregHoy: td.preg || 0, racha: tot.racha,
       isHome: st.view === "home", isPpts: st.view === "ppts", isQa: st.view === "qa", isRes: st.view === "resumen", hasNube: !!(window.GMCLOUD && window.GMCLOUD.user), isNube: st.view === "nube", tabNube: st.view === "nube" ? "is-on" : "", goNube: this.go("nube"), isFlash: st.view === "flash", tabFlash: st.view === "flash" ? "is-on" : "", goFlash: this.go("flash"), nFlash: decks.reduce(function (a, d) { return a + (d.flash || []).length; }, 0), tabRes: st.view === "resumen" ? "is-on" : "", goRes: this.go("resumen"), nRes: decks.reduce(function (a, d) { return a + (d.resumenes || []).length; }, 0), isAnalyze: st.view === "analyze",
       hasCortadas: st.view === "info" && cortadas.length > 0, nCortadas: cortadas.length, cortAskNo: !st.cortAsk && !st.cortRun && !!(window.claude && window.claude.use), cortAsking: !!st.cortAsk && !st.cortRun,
