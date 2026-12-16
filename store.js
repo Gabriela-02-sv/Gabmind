@@ -93,7 +93,8 @@ var GM = (function () {
     });
   }
   /* textos grandes (clases de cientos de diapositivas): se guardan y se leen por partes */
-  var PIEZA = 250000;
+  var PIEZA = 250000, LEER = 60000; // al leer, respuestas más pequeñas (el puente del conector no aguanta respuestas muy grandes)
+  function pool(tasks, n) { var i = 0, out = []; function w() { if (i >= tasks.length) return Promise.resolve(); var k = i++; return tasks[k]().then(function (r) { out[k] = r; return w(); }); } var ws = []; for (var x = 0; x < Math.min(n, tasks.length); x++) ws.push(w()); return Promise.all(ws).then(function () { return out; }); }
   function U() { return "'" + SUPA.user + "'::uuid"; }
   function bigFields(v) { var out = []; if (v && typeof v === "object" && !Array.isArray(v)) Object.keys(v).forEach(function (f) { if (Array.isArray(v[f]) && JSON.stringify(v[f]).length > PIEZA) out.push(f); }); return out; }
   function appendField(k, f, arr) {
@@ -141,20 +142,22 @@ var GM = (function () {
   function readBig(k) {
     var K = lit(k);
     return mcpSql("select key, length(value::text) n, case when jsonb_typeof(value) = 'array' then jsonb_array_length(value) else -1 end c from public.datos, jsonb_each(v) where user_id = " + U() + " and k = " + K + ";").then(function (meta) {
-      var smallF = meta.filter(function (m) { return m.n <= PIEZA || m.c < 0; }).map(function (m) { return m.key; }), bigF = meta.filter(function (m) { return m.n > PIEZA && m.c >= 0; });
-      var obj = {};
-      var p0 = smallF.length ? mcpSql("select jsonb_object_agg(key, value) o from public.datos, jsonb_each(v) where user_id = " + U() + " and k = " + K + " and key in (" + smallF.map(lit).join(",") + ");").then(function (rows) { obj = one(rows, "o") || {}; }) : Promise.resolve();
-      return bigF.reduce(function (pr, m) {
-        return pr.then(function () {
-          var step = Math.max(1, Math.floor(m.c * PIEZA / m.n)), arr = [], a = 1;
-          function next() {
-            if (a > m.c) { obj[m.key] = arr; return; }
-            var b = a + step - 1;
-            return mcpSql("select jsonb_agg(e order by i) a from public.datos, jsonb_array_elements(v->" + lit(m.key) + ") with ordinality t(e, i) where user_id = " + U() + " and k = " + K + " and i between " + a + " and " + b + ";").then(function (rows) { arr = arr.concat(one(rows, "a") || []); a = b + 1; return next(); });
-          }
-          return next();
-        });
-      }, p0).then(function () { return obj; });
+      meta = meta.map(function (m) { return { key: m.key, n: +m.n, c: +m.c }; });
+      var smallF = meta.filter(function (m) { return m.n <= LEER || m.c < 0; }), bigF = meta.filter(function (m) { return m.n > LEER && m.c >= 0; });
+      var obj = {}, tasks = [], parts = {};
+      /* campos pequeños: varios por consulta */
+      var g = [], gs = 0, groups = [];
+      smallF.forEach(function (m) { if (g.length && gs + m.n > LEER) { groups.push(g); g = []; gs = 0; } g.push(m.key); gs += m.n; });
+      if (g.length) groups.push(g);
+      groups.forEach(function (keys) { tasks.push(function () { return mcpSql("select jsonb_object_agg(key, value) o from public.datos, jsonb_each(v) where user_id = " + U() + " and k = " + K + " and key in (" + keys.map(lit).join(",") + ");").then(function (rows) { var o = one(rows, "o") || {}; keys.forEach(function (f) { if (!(f in o)) throw new Error("respuesta incompleta"); }); Object.keys(o).forEach(function (f) { obj[f] = o[f]; }); }); }); });
+      /* listas grandes: por tramos */
+      bigF.forEach(function (m) {
+        var step = Math.max(1, Math.floor(m.c * LEER / m.n)); parts[m.key] = [];
+        for (var a = 1, idx = 0; a <= m.c; a += step, idx++) (function (a, b, idx) {
+          tasks.push(function () { return mcpSql("select jsonb_agg(e order by i) a from public.datos, jsonb_array_elements(v->" + lit(m.key) + ") with ordinality t(e, i) where user_id = " + U() + " and k = " + K + " and i between " + a + " and " + b + ";").then(function (rows) { var r = one(rows, "a") || []; if (r.length !== Math.min(b, m.c) - a + 1) throw new Error("respuesta incompleta"); parts[m.key][idx] = r; }); });
+        })(a, a + step - 1, idx);
+      });
+      return pool(tasks, 3).then(function () { bigF.forEach(function (m) { obj[m.key] = [].concat.apply([], parts[m.key]); }); return obj; });
     });
   }
   /* solo se vuelve a leer lo que cambió en tu cuenta desde la última vez (así cada actualización es una consulta pequeña) */
@@ -163,10 +166,11 @@ var GM = (function () {
       if (!Array.isArray(meta)) throw new Error("respuesta rara");
       var groups = [], cur = [], size = 0, big = [], rows = [], have = {};
       meta.forEach(function (m) {
+        m.n = +m.n;
         var lk = m.k.indexOf("deck_") === 0 ? decks[m.k.slice(5)] : d[m.k];
         if (m.ts && mcpMeta[m.k] === m.ts && lk !== undefined) { rows.push({ k: m.k, v: lk, same: true }); return; }
         have[m.k] = m.ts;
-        if (m.n > PIEZA) big.push(m.k); else { if (cur.length && size + m.n > PIEZA) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
+        if (m.n > LEER) big.push(m.k); else { if (cur.length && size + m.n > LEER) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
       if (cur.length) groups.push(cur);
       var pr = groups.reduce(function (p, g) { return p.then(function () { return mcpSql("select k, v from public.datos where user_id = " + U() + " and k in (" + g.map(lit).join(",") + ");").then(function (r) { if (!Array.isArray(r)) throw new Error("respuesta rara"); rows = rows.concat(r); }); }); }, Promise.resolve());
       return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { rows.push({ k: k, v: v }); }); }); }, pr).then(function () {

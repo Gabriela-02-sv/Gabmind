@@ -882,6 +882,8 @@ var GMX = (function () {
     if (jRun || !GM.get("perfil", {}).creado) return;
     /* sin IA aquí (versión de GitHub): no toma procesos; los sigue el link de Claude */
     if (!(window.claude && window.claude.use) || window.GMCLOUD) return;
+    /* esperar a que llegue todo de tu cuenta (las clases grandes tardan): nunca trabajar con una copia a medias */
+    if (!GM.supa || GM.supaLoading) { setTimeout(runJobs, 4000); return; }
     /* lectura interrumpida (se cerró la app con los PDF a medio leer): no se puede seguir sin los archivos */
     jobs().forEach(function (j) { if (j.estado === "activo" && !j.deckId && j.etapas.lectura.e !== "ok" && j.dev === DEV && owned(j) && !(j.lock && j.lock.tab === TAB)) {
       stage(j.id, "lectura", "error", "Se cerró GABMIND mientras se leían los PDF, y sin los archivos no puedo seguir. Vuelve a subirlos.");
@@ -890,7 +892,7 @@ var GMX = (function () {
     } });
     var j = jobs().filter(function (x) { return x.estado === "activo" && x.deckId && x.etapas.lectura.e === "ok" && owned(x); })[0];
     if (!j) return;
-    if (!GM.deck(j.deckId)) { stage(j.id, "analisis", "error", "La presentación ya no existe."); patchJob(j.id, function (x) { x.estado = "error"; x.lock = null; }); return; }
+    if (!GM.deck(j.deckId)) return; // todavía no llegó a este dispositivo: se espera, no se marca error
     jRun = true;
     patchJob(j.id, function (x) { x.lock = { tab: TAB, at: Date.now() }; x.dev = DEV; });
     clearInterval(jHb); jHb = setInterval(function () { patchJob(j.id, function (x) { if (x.lock && x.lock.tab === TAB) x.lock.at = Date.now(); }); }, 30000);

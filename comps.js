@@ -1512,7 +1512,7 @@ class Component extends DCLogic {
         if (e.e === "proceso" && !(J.mine(j) && J.running()) && x[0] !== "lectura") msg = (J.aqui(j) || J.esteDisp(j) ? "Detenido por ahora (se cerró la app o la pantalla se apagó). Toca «▶ Continuar ahora». " : "Trabajando en el otro dispositivo… ") + (e.m || "");
         return { label: x[1], estado: k[0], ico: e.e === "proceso" ? "⋯" : k[1], bg: k[2], fg: k[3], tc: k[4], msg: msg, hasMsg: !!msg, mc: e.e === "error" ? "#A3261C" : "#5A4650" };
       });
-      var perdido = !!j.deckId && !dk && j.estado !== "activo";
+      var perdido = !!j.deckId && !dk && j.estado !== "activo" && (!window.claude || window.GMCLOUD || (GM.supa && !GM.supaLoading));
       if (perdido) falt = ["no se guardó en tu cuenta; vuelve a subir los PDF con «Procesar y generar todo»"];
       var estado = perdido ? "No se guardó" : j.estado === "listo" ? (falt.length ? "Incompleto" : "Listo") : j.estado === "error" ? "Con pendientes" : j.estado === "pausado" ? "En pausa" : j.estado === "cancelado" ? "Cancelado" : "En proceso";
       var go = function (v, extra) { return function () { self.nav(v, extra); }; };
