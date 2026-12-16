@@ -24,6 +24,7 @@ var GM = (function () {
       .then(null, function (e) { GM.saveError = (e && e.message) || "error"; console.error("No se pudo guardar", k, e); })
       .then(function () { writing[k] = false; if (again[k]) { again[k] = false; sbWrite(k); } DC.refresh(); });
   }
+  var sbPullFn = null;
   function sbStart(finish) {
     var C = window.GMCLOUD;
     C.sb.from("datos").select("k,v").then(function (r) {
@@ -39,10 +40,10 @@ var GM = (function () {
         Object.keys(d).forEach(sbWrite); Object.keys(decks).forEach(function (k) { sbWrite("deck_" + k); });
       }
       finish("nube");
-      document.addEventListener("visibilitychange", function () {
-        if (document.visibilityState !== "visible") return;
-        C.sb.from("datos").select("k,v").then(function (r2) {
-          if (r2.error || !r2.data || !r2.data.length) return;
+      sbPullFn = function () {
+        return C.sb.from("datos").select("k,v").then(function (r2) {
+          if (r2.error || !r2.data || !r2.data.length) { GM.pullErr = r2.error ? (r2.error.message || "error") : ""; return; }
+          GM.lastPull = Date.now(); GM.pullErr = "";
           var nd = {}, nk = {};
           r2.data.forEach(function (row) { if (row.k.indexOf("deck_") === 0) nk[row.k.slice(5)] = row.v; else nd[row.k] = row.v; });
           Object.keys(writing).forEach(function (k) { if (writing[k]) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; } });
@@ -51,7 +52,8 @@ var GM = (function () {
           Object.keys(d).forEach(function (k) { lsSet(k, d[k]); }); Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); });
           DC.refresh();
         });
-      });
+      };
+      document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") sbPullFn(); });
     }, function (e) { console.error(e); finish("local"); });
   }
 
@@ -118,7 +120,7 @@ var GM = (function () {
     return mcpSql("select k, v from public.datos where user_id = '" + SUPA.user + "'::uuid;").then(function (rows) {
       mcpPulling = false;
       if (!Array.isArray(rows)) throw new Error("respuesta rara");
-      var wasOn = mcpOn; mcpOn = true; GM.supa = true;
+      var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = "";
       if (rows.length) {
         var nd = {}, nk = {};
         rows.forEach(function (r) { if (r && r.k) { var v = typeof r.v === "string" ? JSON.parse(r.v) : r.v; if (r.k.indexOf("deck_") === 0) nk[r.k.slice(5)] = v; else nd[r.k] = v; } });
@@ -144,7 +146,7 @@ var GM = (function () {
         if (!(d.supaSync && d.supaSync.unido)) { d.supaSync = { unido: Date.now() }; lsSet("supaSync", d.supaSync); writeDb("supaSync"); }
         Object.keys(d).forEach(mcpWrite); Object.keys(decks).forEach(function (k) { mcpWrite("deck_" + k); });
       }
-    }).then(null, function (e) { mcpPulling = false; console.warn("Supabase no disponible aquí", e && e.message); });
+    }).then(null, function (e) { mcpPulling = false; GM.pullErr = (e && e.message) || "sin conexión"; console.warn("Supabase no disponible aquí", e && e.message); });
   }
   function mcpInit() {
     if (!window.claude || !window.claude.use || window.GMCLOUD) return;
@@ -152,6 +154,13 @@ var GM = (function () {
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && mcpOn) mcpPull(false); });
   }
 
+  /* traer lo último de tu cuenta: al volver a la app, cada minuto mientras está abierta, o con «Actualizar» */
+  function pullNow() {
+    if (sbPullFn) return Promise.resolve(sbPullFn());
+    if (window.claude && window.claude.use && !window.GMCLOUD) return Promise.resolve(mcpPull(!mcpOn));
+    return Promise.resolve();
+  }
+  setInterval(function () { if (document.visibilityState === "visible" && !mcpPulling) pullNow(); }, 60000);
   function put(k, v) { ingest(k, v); lsSet(k, v); writeDb(k); mcpWrite(k); DC.refresh(); listeners.forEach(function (f) { f(k); }); }
 
   function start(cb) {
@@ -199,7 +208,7 @@ var GM = (function () {
   function uidGen() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
   var GM = {
-    start: start,
+    start: start, pull: pullNow,
     get mode() { return mode; },
     get: function (k, def) { var v = d[k]; return v === undefined ? clone(def) : v; },
     put: put,
