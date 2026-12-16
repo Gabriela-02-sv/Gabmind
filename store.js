@@ -71,16 +71,19 @@ var GM = (function () {
 
   /* ---- Puente: la versión de Claude usa el Supabase de Gabi a través de su conector ---- */
   var SUPA = { project: "poaerysnwvfndcpuhgtz", user: "8d7cc97a-5c94-4175-ab9b-2c8a87a40a00", server: "Supabase" };
-  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false, mcpDirty = {}, mcpLast = {}, mcpTry = {}, mcpMeta = {}, mcpFails = 0;
+  var mcpOn = false, mcpBusy = {}, mcpAgain = {}, mcpPulling = false, mcpDirty = {}, mcpLast = {}, mcpTry = {}, mcpMeta = {}, mcpFails = 0, mcpGot = {};
   /* presentaciones grandes (cientos de diapositivas): se manda solo la parte que cambió, no todo el PDF otra vez */
   function fhash(x) { var t = JSON.stringify(x === undefined ? null : x), h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = (h * 16777619) >>> 0; } return t.length + ":" + h; }
   function fields(v) { var o = {}; if (v && typeof v === "object" && !Array.isArray(v)) Object.keys(v).forEach(function (f) { o[f] = fhash(v[f]); }); return o; }
   function lit(str) { var tag; do { tag = "gm" + Math.random().toString(36).slice(2, 10); } while (str.indexOf("$" + tag + "$") >= 0); return "$" + tag + "$" + str + "$" + tag + "$"; }
   function mcpSql(q) {
-    return window.claude.use("mcp").then(function (m) {
-      if (!m) throw new Error("sin mcp");
+    var call = window.claude.use("mcp").then(function (m) {
+      if (!m) throw new Error("el conector de Supabase no está disponible en este dispositivo");
       return m.callTool(SUPA.server, "execute_sql", { project_id: SUPA.project, query: q });
-    }).then(function (res) {
+    });
+    var limite = new Promise(function (_, no) { setTimeout(function () { no(new Error("el conector de Supabase no respondió en 60 s")); }, 60000); });
+    return Promise.race([call, limite]).then(function (res) {
+      GM.supaPartes = (GM.supaPartes || 0) + 1; if (GM.supaLoading && window.DC) DC.refresh();
       var p = res && res.payload !== undefined ? res.payload : res, txt;
       if (typeof p === "string") txt = p;
       else if (p && typeof p.result === "string") txt = p.result;
@@ -169,11 +172,12 @@ var GM = (function () {
         m.n = +m.n;
         var lk = m.k.indexOf("deck_") === 0 ? decks[m.k.slice(5)] : d[m.k];
         if (m.ts && mcpMeta[m.k] === m.ts && lk !== undefined) { rows.push({ k: m.k, v: lk, same: true }); return; }
+        if (m.ts && mcpGot[m.k] && mcpGot[m.k].ts === m.ts) { rows.push({ k: m.k, v: mcpGot[m.k].v, t: m.ts }); return; } // ya traído en un intento anterior
         have[m.k] = m.ts;
         if (m.n > LEER) big.push(m.k); else { if (cur.length && size + m.n > LEER) { groups.push(cur); cur = []; size = 0; } cur.push(m.k); size += m.n; } });
       if (cur.length) groups.push(cur);
-      var pr = groups.reduce(function (p, g) { return p.then(function () { return mcpSql("select k, v from public.datos where user_id = " + U() + " and k in (" + g.map(lit).join(",") + ");").then(function (r) { if (!Array.isArray(r)) throw new Error("respuesta rara"); rows = rows.concat(r); }); }); }, Promise.resolve());
-      return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { rows.push({ k: k, v: v }); }); }); }, pr).then(function () {
+      var pr = groups.reduce(function (p, g) { return p.then(function () { return mcpSql("select k, v from public.datos where user_id = " + U() + " and k in (" + g.map(lit).join(",") + ");").then(function (r) { if (!Array.isArray(r)) throw new Error("respuesta rara"); r.forEach(function (x) { if (x && x.k && have[x.k]) mcpGot[x.k] = { ts: have[x.k], v: x.v }; }); rows = rows.concat(r); }); }); }, Promise.resolve());
+      return big.reduce(function (p, k) { return p.then(function () { return readBig(k).then(function (v) { if (have[k]) mcpGot[k] = { ts: have[k], v: v }; rows.push({ k: k, v: v }); }); }); }, pr).then(function () {
         rows.forEach(function (r) { if (!r.same && have[r.k]) r.t = have[r.k]; });
         return rows;
       });
@@ -185,7 +189,7 @@ var GM = (function () {
       mcpPulling = false;
       if (!Array.isArray(rows)) throw new Error("respuesta rara");
       var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = ""; GM.supaLoading = false; mcpFails = 0;
-      rows.forEach(function (r) { if (r && r.t) mcpMeta[r.k] = r.t; });
+      rows.forEach(function (r) { if (r && r.t) mcpMeta[r.k] = r.t; }); mcpGot = {};
       if (rows.length) {
         var nd = {}, nk = {};
         rows.forEach(function (r) { if (r && r.k) { var v = typeof r.v === "string" ? JSON.parse(r.v) : r.v; if (r.k.indexOf("deck_") === 0) nk[r.k.slice(5)] = v; else nd[r.k] = v; } });

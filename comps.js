@@ -1699,7 +1699,7 @@ class Component extends DCLogic {
 
     /* estado de guardado */
     var cloud = GM.mode === "nube";
-    var saveLabel = GM.supaLoading ? "Trayendo tu material de tu cuenta… (las clases grandes tardan un poquito)" : (window.claude && !window.GMCLOUD && !GM.supa && GM.pullErr) ? "No pude traer tu material de tu cuenta · toca «Actualizar» (no subas nada todavía)" : GM.supaError ? "No se pudo guardar en tu cuenta · se reintentará (no cierres GABMIND)" : cloud ? (GM.saveError && !GM.supa ? "No se pudo guardar el último cambio · se reintentará" : "Tu progreso se guarda en tu cuenta") : "Guardado solo en este navegador";
+    var saveLabel = GM.supaLoading ? "Trayendo tu material de tu cuenta… (las clases grandes tardan un poquito)" + (GM.supaPartes ? " · " + GM.supaPartes + " partes" : "") + (GM.pullErr ? " · reintentando: " + GM.pullErr : "") : (window.claude && !window.GMCLOUD && !GM.supa && GM.pullErr) ? "No pude traer tu material de tu cuenta · toca «Actualizar» (no subas nada todavía)" : GM.supaError ? "No se pudo guardar en tu cuenta · se reintentará (no cierres GABMIND)" : cloud ? (GM.saveError && !GM.supa ? "No se pudo guardar el último cambio · se reintentará" : "Tu progreso se guarda en tu cuenta") : "Guardado solo en este navegador";
 
     /* PPTs */
     var liveDecks = decks.filter(function (p) { return !p.fuenteEliminada; });
