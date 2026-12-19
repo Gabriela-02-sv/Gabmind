@@ -24,12 +24,13 @@ var GM = (function () {
       .then(null, function (e) { GM.saveError = (e && e.message) || "error"; console.error("No se pudo guardar", k, e); })
       .then(function () { writing[k] = false; if (again[k]) { again[k] = false; sbWrite(k); } DC.refresh(); });
   }
-  var sbPullFn = null;
+  var sbPullFn = null, sbTs = {};
   function sbStart(finish) {
     var C = window.GMCLOUD;
-    C.sb.from("datos").select("k,v").then(function (r) {
+    C.sb.from("datos").select("k,v,actualizado_en").then(function (r) {
       if (r.error) { console.error(r.error); finish("local"); return; }
       var rows = r.data || [];
+      rows.forEach(function (row) { sbTs[row.k] = row.actualizado_en; });
       if (rows.length) {
         lsKeys().forEach(function (k) { lsSet(k, undefined); });
         d = {}; decks = {};
@@ -40,17 +41,29 @@ var GM = (function () {
         Object.keys(d).forEach(sbWrite); Object.keys(decks).forEach(function (k) { sbWrite("deck_" + k); });
       }
       finish("nube");
+      /* cada minuto: primero se pregunta qué cambió (una lista cortita) y solo se baja eso, no todas las clases otra vez */
       sbPullFn = function () {
-        return C.sb.from("datos").select("k,v").then(function (r2) {
-          if (r2.error || !r2.data || !r2.data.length) { GM.pullErr = r2.error ? (r2.error.message || "error") : ""; return; }
-          GM.lastPull = Date.now(); GM.pullErr = "";
-          var nd = {}, nk = {};
-          r2.data.forEach(function (row) { if (row.k.indexOf("deck_") === 0) nk[row.k.slice(5)] = row.v; else nd[row.k] = row.v; });
-          Object.keys(writing).forEach(function (k) { if (writing[k]) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; } });
-          if (JSON.stringify(nd) === JSON.stringify(d) && JSON.stringify(nk) === JSON.stringify(decks)) return;
-          d = nd; decks = nk; lsKeys().forEach(function (k) { lsSet(k, undefined); });
-          Object.keys(d).forEach(function (k) { lsSet(k, d[k]); }); Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); });
-          DC.refresh();
+        return C.sb.from("datos").select("k,actualizado_en").then(function (m) {
+          if (m.error || !m.data || !m.data.length) { GM.pullErr = m.error ? (m.error.message || "error") : ""; return; }
+          var live = {}, need = [];
+          m.data.forEach(function (row) { live[row.k] = 1; if (!row.actualizado_en || sbTs[row.k] !== row.actualizado_en) need.push(row.k); });
+          var gone = Object.keys(d).filter(function (k) { return !live[k]; }).concat(Object.keys(decks).filter(function (k) { return !live["deck_" + k]; }).map(function (k) { return "deck_" + k; }));
+          var get = need.length ? C.sb.from("datos").select("k,v,actualizado_en").in("k", need) : Promise.resolve({ data: [] });
+          return Promise.resolve(get).then(function (r2) {
+            if (r2.error) { GM.pullErr = r2.error.message || "error"; return; }
+            GM.lastPull = Date.now(); GM.pullErr = "";
+            var ch = [];
+            (r2.data || []).forEach(function (row) {
+              if (writing[row.k]) return; // lo que se está guardando ahora en este dispositivo se queda como está
+              sbTs[row.k] = row.actualizado_en;
+              var cur = row.k.indexOf("deck_") === 0 ? decks[row.k.slice(5)] : d[row.k];
+              if (JSON.stringify(cur) !== JSON.stringify(row.v)) { ingest(row.k, row.v); ch.push(row.k); }
+            });
+            gone.forEach(function (k) { if (writing[k]) return; if (k.indexOf("deck_") === 0) delete decks[k.slice(5)]; else delete d[k]; delete sbTs[k]; ch.push(k); });
+            if (!ch.length) return;
+            ch.forEach(function (k) { lsSet(k, k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k]); });
+            DC.refresh();
+          });
         });
       };
       document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") sbPullFn(); });
@@ -136,11 +149,79 @@ var GM = (function () {
       return grandes.reduce(function (pr, f) { return pr.then(function () { return appendField(k, f, v[f]); }); }, Promise.resolve());
     }).then(function () {
       mcpLast[k] = now; mcpDirty[k] = false; mcpTry[k] = 0; GM.supaSave = Date.now(); GM.supaError = "";
+      if (/^delete /.test(q)) CA.save(k, undefined); else if (mcpMeta[k]) CA.save(k, v, mcpMeta[k]);
     }, function (e) { mcpDirty[k] = true; if (grandes.length) mcpLast[k] = null; GM.supaError = (e && e.message) || "error"; console.error("Supabase", k, e); throw e; })
       .then(null, function () { mcpTry[k] = (mcpTry[k] || 0) + 1; if (mcpDirty[k] && !mcpAgain[k] && mcpTry[k] <= 6) setTimeout(function () { mcpWrite(k); }, 15000 * mcpTry[k]); })
       .then(function () { mcpBusy[k] = false; if (mcpAgain[k]) { mcpAgain[k] = false; mcpWrite(k); } });
   }
   function stamp(k, rows) { if (Array.isArray(rows) && rows[0] && rows[0].ts) mcpMeta[k] = rows[0].ts; }
+  /* copia en este dispositivo de lo que ya se bajó de tu Supabase: al abrir la app solo se baja lo que cambió
+     (antes se volvían a bajar todas las clases, varios MB en decenas de pedazos, cada vez que entrabas) */
+  var CA = (function () {
+    var idbP = null, known = {}, wait = {}, chain = {}, parts = {}, PART = 250000;
+    function idb() {
+      if (idbP) return idbP;
+      idbP = new Promise(function (ok) {
+        try {
+          var rq = indexedDB.open("gabmind_supa_" + SUPA.user, 1);
+          rq.onupgradeneeded = function () { rq.result.createObjectStore("kv"); };
+          rq.onsuccess = function () { ok(rq.result); };
+          rq.onerror = rq.onblocked = function () { ok(null); };
+        } catch (e) { ok(null); }
+        setTimeout(function () { ok(null); }, 4000);
+      });
+      return idbP;
+    }
+    function col() { return db && uid ? db.collection("data/users/" + uid + "/lists/supacache") : null; }
+    function load() {
+      return idb().then(function (x) {
+        if (x) return new Promise(function (ok) {
+          var out = {};
+          try {
+            var rq = x.transaction("kv", "readonly").objectStore("kv").getAll();
+            rq.onsuccess = function () { (rq.result || []).forEach(function (e) { if (e && e.k && e.ts) { out[e.k] = e; known[e.k] = e.ts; } }); ok(out); };
+            rq.onerror = function () { ok(out); };
+          } catch (e) { ok(out); }
+        });
+        var c = col(); if (!c) return {};
+        return c.get().then(function (snap) {
+          var by = {}, out = {};
+          snap.docs.forEach(function (s) { var p = s.data(); if (p && p.k) (by[p.k] = by[p.k] || []).push(p); });
+          Object.keys(by).forEach(function (k) {
+            var ps = by[k], top = ps.filter(function (p) { return p.i === 0; })[0]; parts[k] = ps.length;
+            if (!top) return;
+            var mine = ps.filter(function (p) { return p.ts === top.ts; }).sort(function (a, b) { return a.i - b.i; });
+            if (mine.length !== top.n) return; // copia a medias: se ignora y se baja de nuevo
+            try { out[k] = { k: k, ts: top.ts, v: JSON.parse(mine.map(function (p) { return p.s; }).join("")) }; known[k] = top.ts; } catch (e) {}
+          });
+          return out;
+        });
+      }).then(null, function () { return {}; });
+    }
+    function write(k, v, ts) {
+      return idb().then(function (x) {
+        if (x) return new Promise(function (ok) {
+          try {
+            var tx = x.transaction("kv", "readwrite"), st = tx.objectStore("kv");
+            if (v === undefined) st.delete(k); else st.put({ k: k, ts: ts, v: v }, k);
+            tx.oncomplete = tx.onerror = tx.onabort = function () { ok(); };
+          } catch (e) { ok(); }
+        });
+        var c = col(); if (!c) return;
+        var str = v === undefined ? "" : JSON.stringify(v), n = v === undefined ? 0 : Math.max(1, Math.ceil(str.length / PART)), old = parts[k] || 0, pr = Promise.resolve();
+        for (var i = n - 1; i >= 0; i--) (function (i) { pr = pr.then(function () { return db.doc("data/users/" + uid + "/lists/supacache/" + k + "__" + i).set({ k: k, ts: ts, i: i, n: n, s: str.slice(i * PART, (i + 1) * PART) }); }); })(i);
+        for (var j = n; j < old; j++) (function (j) { pr = pr.then(function () { return db.doc("data/users/" + uid + "/lists/supacache/" + k + "__" + j).delete(); }); })(j);
+        return pr.then(function () { parts[k] = n; });
+      }).then(null, function (e) { console.warn("copia local", k, e && e.message); });
+    }
+    function save(k, v, ts) {
+      if (v !== undefined && (!ts || known[k] === ts)) return;
+      known[k] = v === undefined ? null : ts;
+      clearTimeout(wait[k]);
+      wait[k] = setTimeout(function () { chain[k] = (chain[k] || Promise.resolve()).then(function () { return write(k, v, ts); }); }, 3000);
+    }
+    return { load: load, save: save };
+  })();
   function one(rows, key) { var r = Array.isArray(rows) && rows[0] ? rows[0][key] : null; return typeof r === "string" ? JSON.parse(r) : r; }
   function readBig(k) {
     var K = lit(k);
@@ -189,7 +270,7 @@ var GM = (function () {
       mcpPulling = false;
       if (!Array.isArray(rows)) throw new Error("respuesta rara");
       var wasOn = mcpOn; mcpOn = true; GM.supa = true; GM.lastPull = Date.now(); GM.pullErr = ""; GM.supaLoading = false; mcpFails = 0;
-      rows.forEach(function (r) { if (r && r.t) mcpMeta[r.k] = r.t; }); mcpGot = {};
+      rows.forEach(function (r) { if (r && r.t) { mcpMeta[r.k] = r.t; if (!mcpBusy[r.k] && !mcpDirty[r.k]) CA.save(r.k, typeof r.v === "string" ? JSON.parse(r.v) : r.v, r.t); } }); mcpGot = {};
       if (rows.length) {
         var nd = {}, nk = {};
         rows.forEach(function (r) { if (r && r.k) { var v = typeof r.v === "string" ? JSON.parse(r.v) : r.v; if (r.k.indexOf("deck_") === 0) nk[r.k.slice(5)] = v; else nd[r.k] = v; } });
@@ -200,15 +281,16 @@ var GM = (function () {
           Object.keys(decks).forEach(function (k) { if (!(k in nk) || firstMerge) { nk[k] = decks[k]; setTimeout(function () { mcpWrite("deck_" + k); }, 0); } });
           if (firstMerge) { nd.supaSync = { unido: Date.now() }; setTimeout(function () { mcpWrite("supaSync"); }, 0); }
         }
-        rows.forEach(function (r) { if (r && r.k && r.k.indexOf("deck_") === 0) { if (!mcpDirty[r.k]) mcpLast[r.k] = fields(typeof r.v === "string" ? JSON.parse(r.v) : r.v); } });
+        rows.forEach(function (r) { if (r && r.k && r.k.indexOf("deck_") === 0) { if (!mcpDirty[r.k] && !(r.same && mcpLast[r.k])) mcpLast[r.k] = fields(typeof r.v === "string" ? JSON.parse(r.v) : r.v); } });
         var busy = Object.keys(mcpBusy).filter(function (k) { return mcpBusy[k] || mcpDirty[k]; });
         busy.forEach(function (k) { if (k.indexOf("deck_") === 0) nk[k.slice(5)] = decks[k.slice(5)]; else nd[k] = d[k]; });
-        var changed = JSON.stringify(nd) !== JSON.stringify(d) || JSON.stringify(nk) !== JSON.stringify(decks);
-        if (changed) {
+        /* se compara clave por clave y solo lo que de verdad cambió (antes se convertía todo a texto cada minuto) */
+        function diff(a, b) { var out = []; Object.keys(a).forEach(function (k) { if (a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push(k); }); Object.keys(b).forEach(function (k) { if (!(k in a)) out.push(k); }); return out; }
+        var chD = diff(nd, d), chK = diff(nk, decks);
+        if (chD.length || chK.length) {
           d = nd; decks = nk;
-          lsKeys().forEach(function (k) { lsSet(k, undefined); });
-          Object.keys(d).forEach(function (k) { lsSet(k, d[k]); writeDb(k); });
-          Object.keys(decks).forEach(function (k) { lsSet("deck_" + k, decks[k]); writeDb("deck_" + k); });
+          chD.forEach(function (k) { if (k in d) { lsSet(k, d[k]); writeDb(k); } else lsSet(k, undefined); });
+          chK.forEach(function (k) { if (k in decks) { lsSet("deck_" + k, decks[k]); writeDb("deck_" + k); } else lsSet("deck_" + k, undefined); });
           DC.refresh();
         }
       } else if (!wasOn) {
@@ -224,7 +306,14 @@ var GM = (function () {
   function mcpInit() {
     if (!window.claude || !window.claude.use || window.GMCLOUD) return;
     GM.supaLoading = true; DC.refresh();
-    mcpPull(true);
+    CA.load().then(function (c) {
+      var shown = false;
+      Object.keys(c).forEach(function (k) {
+        var e = c[k]; mcpGot[k] = { ts: e.ts, v: e.v };
+        if ((k.indexOf("deck_") === 0 ? decks[k.slice(5)] : d[k]) === undefined) { ingest(k, e.v); shown = true; } // tus clases aparecen al instante, sin esperar la descarga
+      });
+      if (shown) DC.refresh();
+    }).then(null, function () {}).then(function () { mcpPull(true); });
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && mcpOn) mcpPull(false); });
   }
 

@@ -1,12 +1,12 @@
 /* Mini runtime for the GABMIND .dc components: templates with {{holes}}, sc-if, sc-for, dc-import. */
 var DC = (function () {
-  var defs = {}, root = null, rootEl = null, dirty = new Set(), scheduled = false, mounted = [];
+  var defs = {}, root = null, rootEl = null, dirty = new Set(), scheduled = false, mounted = [], full = true, nextId = 1;
   var EVT = { onclick: "click", oninput: "input", onchange: "change", onkeydown: "keydown", onblur: "focusout",
     onpointerdown: "pointerdown", onpointermove: "pointermove", onpointerup: "pointerup", onsubmit: "submit", ondragover: "dragover", ondrop: "drop" };
 
-  function DCLogic(props) { this.props = props || {}; this.state = {}; this.__q = []; this.__kids = {}; }
+  function DCLogic(props) { this.props = props || {}; this.state = {}; this.__q = []; this.__kids = {}; this.__id = nextId++; this.__parent = null; }
   DCLogic.prototype.setState = function (p) { this.__q.push(p); dirty.add(this); schedule(); };
-  DCLogic.prototype.forceUpdate = function () { schedule(); };
+  DCLogic.prototype.forceUpdate = function () { full = true; schedule(); };
 
   function schedule() { if (scheduled) return; scheduled = true; Promise.resolve().then(flush); }
   function flush() {
@@ -15,7 +15,18 @@ var DC = (function () {
       var q = c.__q; c.__q = [];
       q.forEach(function (p) { Object.assign(c.state, typeof p === "function" ? p(c.state, c.props) : p); });
     });
-    dirty.clear();
+    var list = Array.from(dirty), whole = full;
+    dirty.clear(); full = false;
+    if (!whole && root) {
+      /* solo cambió el estado propio de algunos componentes: se redibuja nada más ese pedazo, no toda la app */
+      var only = list.filter(function (c) {
+        if (c.__dead) return false;
+        for (var p = c.__parent; p; p = p.__parent) if (list.indexOf(p) >= 0) return false;
+        return true;
+      });
+      var spots = only.map(function (c) { return c === root ? null : rootEl.querySelector('[data-ci="' + c.__id + '"]'); });
+      if (only.length && spots.every(Boolean)) { only.forEach(function (c, i) { renderPart(c, spots[i]); }); afterRender(); return; }
+    }
     render();
   }
 
@@ -80,9 +91,9 @@ var DC = (function () {
     }
     var key = name + "#" + (ctx.counter[name] = (ctx.counter[name] || 0) + 1);
     var parent = ctx.comp, inst = parent.__kids[key];
-    if (!inst) { var C = cls(name); inst = new C(props); inst.__name = name; parent.__kids[key] = inst; mounted.push(inst); }
+    if (!inst) { var C = cls(name); inst = new C(props); inst.__name = name; inst.__parent = parent; parent.__kids[key] = inst; mounted.push(inst); }
     inst.props = props;
-    var wrap = document.createElement("div"); wrap.className = "dc-c"; wrap.setAttribute("data-c", name);
+    var wrap = document.createElement("div"); wrap.className = "dc-c"; wrap.setAttribute("data-c", name); wrap.setAttribute("data-ci", inst.__id);
     renderComp(inst, wrap);
     out.appendChild(wrap);
   }
@@ -103,11 +114,24 @@ var DC = (function () {
     if (inst.componentWillUnmount) try { inst.componentWillUnmount(); } catch (e) { console.error(e); }
     inst.__dead = true;
   }
+  function renderPart(inst, spot) {
+    var next = document.createElement("div"); next.className = "dc-c"; next.setAttribute("data-c", inst.__name); next.setAttribute("data-ci", inst.__id);
+    renderComp(inst, next);
+    morphdom(spot, next, MORPH);
+  }
+  function afterRender() {
+    var ms = mounted; mounted = [];
+    ms.forEach(function (c) { if (!c.__dead && c.componentDidMount) try { c.componentDidMount(); } catch (e) { console.error(e); } });
+  }
   function render() {
     if (!root) return;
+    full = false;
     var next = document.createElement("div"); next.id = rootEl.id;
     renderComp(root, next);
-    morphdom(rootEl, next, {
+    morphdom(rootEl, next, MORPH);
+    afterRender();
+  }
+  var MORPH = {
       onBeforeElUpdated: function (from, to) {
         from.__h = to.__h;
         if (from.__ctl && to.__ctl && from.tagName !== "SELECT") {
@@ -119,10 +143,7 @@ var DC = (function () {
       },
       onElUpdated: function (el) { if (el.__sel != null) el.value = el.__sel; },
       onNodeAdded: function (el) { if (el.__sel != null) el.value = el.__sel; return el; }
-    });
-    var ms = mounted; mounted = [];
-    ms.forEach(function (c) { if (!c.__dead && c.componentDidMount) try { c.componentDidMount(); } catch (e) { console.error(e); } });
-  }
+  };
   function mount(name, el, props) {
     rootEl = el;
     var C = cls(name); root = new C(props || {}); root.__name = name; mounted.push(root);
@@ -147,5 +168,5 @@ var DC = (function () {
     render();
     return root;
   }
-  return { def: def, mount: mount, DCLogic: DCLogic, refresh: schedule, render: function () { if (!scheduled) { scheduled = true; Promise.resolve().then(flush); } } };
+  return { def: def, mount: mount, DCLogic: DCLogic, refresh: function () { full = true; schedule(); }, render: function () { full = true; if (!scheduled) { scheduled = true; Promise.resolve().then(flush); } } };
 })();
