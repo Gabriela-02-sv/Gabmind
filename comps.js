@@ -1434,7 +1434,16 @@ class Component extends DCLogic {
     }
     if ((this._jn = (this._jn || 0) + 1) % 20 === 0) { try { GMX.J.run(); } catch (e) {} }
     this.avisoCheck();
-    if (s0.view === "pet" || s0.view === "games" || GMX.P.state().running || GMX.J.running() || (this._n = (this._n || 0) + 1) % 30 === 0) this.forceUpdate();
+    if (s0.view === "pet" || s0.view === "games" || GMX.J.running() || (this._n = (this._n || 0) + 1) % 30 === 0) this.forceUpdate();
+    else if (GMX.P.state().running && !this.pomoLive()) this.forceUpdate();
+  }
+  /* con el pomodoro corriendo, cada segundo solo cambia el reloj del cuadradito: se actualiza ese texto sin redibujar toda la app */
+  pomoLive() {
+    var b = document.querySelector(".gm-pbox"), t = b && b.querySelector('[role="timer"]'); if (!t) return false;
+    var Ps = GMX.P.state(), c = GMX.P.clock(GMX.P.left(Ps)), ph = Ps.phase === "work" ? "Concentraci\u00f3n" : (Ps.phase === "short" ? "Descanso corto" : "Descanso largo");
+    if (t.textContent !== c) t.textContent = c;
+    b.setAttribute("aria-label", "Pomodoro: " + ph + ", quedan " + c + ". Abrir el temporizador");
+    return true;
   }
   exportData() {
     var self = this, txt = JSON.stringify(GM.exportAll()), name = "gabmind-mis-datos-" + GM.today() + ".json";
@@ -2770,7 +2779,7 @@ DC.def("Pomodoro","\n\n<div style=\"font-family: 'Times New Roman', Times, serif
 function pad(n) { return (n < 10 ? "0" : "") + n; }
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { flash: false }; }
-  componentDidMount() { var self = this; this._i = setInterval(function () { if (GMX.P.state().running) self.forceUpdate(); }, 1000); }
+  componentDidMount() { var self = this; this._i = setInterval(function () { if (GMX.P.state().running) self.setState({}); }, 1000); }
   componentWillUnmount() { clearInterval(this._i); }
   renderVals() {
     var self = this, P = GMX.P.state(), left = GMX.P.left(P), total = GMX.P.len(P, P.phase);
