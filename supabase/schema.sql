@@ -98,3 +98,8 @@ create policy "push_subs crear propias" on public.push_subs for insert to authen
 create policy "push_subs editar propias" on public.push_subs for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 create policy "push_subs borrar propias" on public.push_subs for delete to authenticated using (user_id = (select auth.uid()));
 -- función gm_priv.avisar_push() + trigger datos_avisos_push: ver migración "avisos_push" en el proyecto.
+
+-- Avisos del juego de los perritos · 2026-12-19
+-- Tabla public.perritos_subs (RLS: cada quien lo suyo), funciones gm_priv.perritos_enviar(), gm_priv.perritos_aviso() y
+-- public.perritos_prueba(), y la tarea de pg_cron 'perritos-avisos' (cada 30 min): ver migración "perritos_avisos" en el proyecto.
+-- Para apagarlos del todo: select cron.unschedule('perritos-avisos');
