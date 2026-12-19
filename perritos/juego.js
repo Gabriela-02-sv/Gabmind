@@ -55,7 +55,7 @@ function voz(d,o){if(!ac||!out||S.mute||ac.state!='running')return;const t=ac.cu
  let src=mix;if(o.am){const a=ac.createGain(),l=ac.createOscillator(),lg=ac.createGain();a.gain.value=1-o.am[1]/2;l.type='sawtooth';l.frequency.setValueAtTime(o.am[0]*.85,t);l.frequency.linearRampToValueAtTime(o.am[0]*1.2,t+T*.5);l.frequency.linearRampToValueAtTime(o.am[0]*.8,t+T);lg.gain.value=o.am[1]/2;l.connect(lg).connect(a.gain);src.connect(a);src=a;nodes.push(l)}
  if(o.dist){const w=ac.createWaveShaper();w.curve=CUR;src.connect(w);src=w}
  for(const[f,q,v,f2]of o.res){const b=ac.createBiquadFilter(),a=ac.createGain();b.type=q?'bandpass':'lowpass';b.frequency.setValueAtTime(f,t);if(f2)b.frequency.linearRampToValueAtTime(f2,t+T);b.Q.value=q||.7;a.gain.value=v;src.connect(b).connect(a).connect(env)}
- const far=d&&d.n&&!vis(d)?.3:1,V=(o.v||.5)*far,A=o.a||.01;env.gain.setValueAtTime(.0001,t);env.gain.linearRampToValueAtTime(V,t+A);env.gain.setValueAtTime(V,t+Math.max(A,T*(o.hold||.35)));env.gain.exponentialRampToValueAtTime(.0008,t+T);
+ const far=d&&d.n&&!vis(d)?bulla>0?.65:.3:1,V=(o.v||.5)*far,A=o.a||.01;env.gain.setValueAtTime(.0001,t);env.gain.linearRampToValueAtTime(V,t+A);env.gain.setValueAtTime(V,t+Math.max(A,T*(o.hold||.35)));env.gain.exponentialRampToValueAtTime(.0008,t+T);
  let last=env;if(ac.createStereoPanner&&d){const p=ac.createStereoPanner();p.pan.value=Math.max(-.8,Math.min(.8,(d.x-camX-W/2)/W));env.connect(p);last=p}last.connect(out);nodes.forEach(n=>{n.start(t);n.stop(end)})}
 /* tono, tamaño del hocico y fuerza de cada uno */
 const TB={Luna:[400,1.55,.8],Pepo:[135,.78,1.15],Tofy:[215,1,1],Caramelo:[175,.9,.6]};
@@ -81,7 +81,7 @@ let amb=3;function foley(dt){for(const d of ALL){if((d.fo=(d.fo||R()*2)-dt)>0)co
  if((amb-=dt)<0&&!(dance>0)){const x={x:camX+rnd(0,W)};if(night()){amb=rnd(.9,2.4);for(let i=0;i<3;i++)voz(x,{w:i*.075,dur:.05,puro:1,f:[[0,4300],[1,4200]],res:[[4300,2,1]],v:.022})}else{amb=rnd(2.5,7);const p=rnd(2300,3400),n=2+(R()*4|0);for(let i=0;i<n;i++)voz(x,{w:i*.13,dur:.09,puro:1,f:[[0,p],[.5,p*rnd(1.1,1.35)],[1,p*.95]],res:[[p,1,1]],v:.035})}}}
 const ding=()=>{tone(660,660,.1,'triangle',.08);tone(990,990,.2,'triangle',.08,.1)};
 /* ---------- momentos del álbum ---------- */
-let M=null;let taps=0,cat=null,sock=0,caught=0,dance=0,game=null,bub=[],car={x:0,out:0,t:0};
+let M=null;let bulla=0,taps=0,cat=null,sock=0,caught=0,dance=0,game=null,bub=[],car={x:0,out:0,t:0};
 function* shot(id,d,s){M={id,d,t:s};while(M&&M.id==id&&M.t>0)M.t-=yield;M=null}
 const ev=function*(f,s,n){for(let i=0;i<n;i++){f();yield*wait(s)}};
 const K=[
@@ -121,7 +121,10 @@ const K=[
 ['media','Ladrona de medias',2,[Luna],'¡Tócala antes de que se escape!',function*(){yield*go(Luna,2,420,2.8);sock=1;caught=0;alerta('¡Luna se robó una media!',Luna);const run=(function*(){yield*go(Luna,4,150,2.1);yield*go(Luna,0,60,2.1)})();run.next();while(!caught){info('¡Atrapa a Luna! Tócala');if(run.next(yield).done)break}
  if(caught){gain(12);ding();toast('¡La atrapaste! +12');if(Luna.st)yield*go(Luna,Luna.room,190,2);Luna.pose='happy';say(Luna,'Jeje');yield*shot('media',Luna,7)}else{toast('Se escapó con la media');Luna.pose='happy';yield*wait(2)}sock=0}],
 ['vista','Atardecer en la azotea',3,[Luna,Pepo],'Entre las 5 y las 6:30 de la tarde',function*(){yield*par(go(Pepo,0,60,2),go(Luna,0,140,2));Luna.fl=-1;Pepo.fl=1;Pepo.pose=Luna.pose='sit';puff(Luna,'heart',3);yield*shot('vista',Luna,12)},()=>hour()>=17&&hour()<18.5],
-['carro','¡Ya volvieron!',2,[Tofy],'Manda a pasear el carro y espera',null],
+['carro','¡Ya volvieron!',2,ALL,'Manda a pasear el carro y espera',function*(){bulla=13;
+ const ruido=(function*(){let pr;while(bulla>0){let d=pick(ALL);if(d==pr)d=pick(ALL);pr=d;if(R()<.7){bark(d);say(d,pick(['¡Guau!','¡Guau guau!','¡Llegaron!']),1)}else{howl(d);say(d,'¡Auuuu!',1.5)}yield*wait(rnd(.18,.45))}})(),
+ fiesta=function*(d,ir,fl){yield*ir;d.fl=fl;while(bulla>0){d.pose=pick(['howl','howl','happy','bow']);if(R()<.5)puff(d,'heart');yield*wait(rnd(.6,1.2))}d.pose='happy'};
+ yield*par(ruido,fiesta(Tofy,go(Tofy,4,150,3),1),fiesta(Luna,go(Luna,4,112,3.4),1),fiesta(Caramelo,toCama(Caramelo,3),-1),fiesta(Pepo,go(Pepo,0,190,2.8),1),(function*(){yield*wait(4);yield*shot('carro',Tofy,9)})())},()=>0],
 ['copiloto','Copiloto',3,[Tofy],'A Tofy le gusta el carro rojo',function*(){yield*go(Tofy,4,230,2);for(Tofy.a=1;Tofy.a>0;Tofy.a-=(yield)*3);Tofy.x=262;Tofy.y=757;Tofy.on='carro';Tofy.clip=713;Tofy.fl=1;Tofy.pose='happy';Tofy.a=1;bocina();say(Tofy,'¡Vamos!');yield*shot('copiloto',Tofy,9);Tofy.clip=0;Tofy.on=null;Tofy.x=150;Tofy.y=floorY(Tofy)},()=>car.x==0&&!car.out],
 ['carrera','Campeona de las gradas',2,[Luna,Pepo],'Gana una carrera con Luna',null],
 ['escondite','¡Te encontré!',2,[Luna],'Encuentra a Luna escondida',null],
@@ -155,7 +158,7 @@ function retos(){const s=[...today()].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7
 function pet(d){if(d==Luna&&sock){caught=1;return}if(game)return game.tap?.(d);puff(d,'heart',2);tone(520,780,.12,'sine',.05);if(d.pose=='sleep')grune(d,.5,0,.35);else if(R()<.4)gime(d,0,.6);else jadea(d);d.n3=(d.n3||0)+1;clearTimeout(d.tm);d.tm=setTimeout(()=>d.n3=0,2500);S.pets[d.n]++;if(d.cd<=0){d.cd=5;gain(1)}count(d.n);
  if(d==Luna&&d.n3>=3&&!scene&&!d.busy&&d.a==1){d.n3=0;return play(KM.mimos)}
  if(!d.busy&&d.a==1&&d.pose!='sleep'){const on=d.on;d.job=(function*(){d.pose=on?'lie':'happy';d.txt='disfruta tus caricias';yield*wait(2)})();d.job.next()}}
-function snap(){if(!M)return toast('Espera: cuando pase algo especial, te aviso');if(!vis(M.d)){follow=M.d;return}const k=KM[M.id],nu=!S.al[k.id],al=['duo','todos'].includes(k.id),wd=['familia','paz','vista'].includes(k.id),w=al?738:wd?240:128,h=al?800:wd?130:96,c=document.createElement('canvas');c.width=w;c.height=h;
+function snap(){if(!M)return toast('Espera: cuando pase algo especial, te aviso');if(!vis(M.d)){follow=M.d;return}const k=KM[M.id],nu=!S.al[k.id],al=['duo','todos'].includes(k.id),wd=['familia','paz','vista','carro'].includes(k.id),w=al?738:wd?240:128,h=al?800:wd?130:96,c=document.createElement('canvas');c.width=w;c.height=h;
  const x=al?-90:Math.max(-90,Math.min(648-w,M.d.x-w/2+(wd?0:M.d.fl*6))),y=al?0:(M.d.clip?M.d.clip-62:M.d.y-(wd?100:78));c.getContext('2d').drawImage(ext,0,0,W,H,0,0,Math.max(w,W),Math.max(h,H));{const g0=g;g=c.getContext('2d');g.imageSmoothingEnabled=false;paint(clock,-Math.round(x),-Math.round(y));g=g0}let src;if(al){const m=document.createElement('canvas');m.width=369;m.height=400;m.getContext('2d').drawImage(c,0,0,369,400);src=m.toDataURL()}else src=c.toDataURL();
  S.al[k.id]=(S.al[k.id]||0)+1;if(nu||!PH[k.id]){PH[k.id]=src;put('casa4fotos',PH)}const p=nu?[0,10,20,40][k.r]:3;gain(p);count('fotos');count('f_'+k.id);M=null;
  $('fl').className='';void $('fl').offsetWidth;$('fl').className='x';tone(1800,900,.05);if(nu)ding();
@@ -208,7 +211,7 @@ function alerta(t,d,f){$('alert').firstElementChild.textContent=t;$('alert').hid
 function big(t,f){$('big').hidden=!t;if(t){$('big').textContent=t;$('big').onpointerdown=e=>{e.preventDefault?.();f()}}}
 const bocina=()=>{tone(420,415,.16,'square',.07);tone(420,415,.22,'square',.07,.24);if(!Tofy.busy)say(Tofy,'¡Guau!')};
 /* deja libres a los perritos para un juego */
-function libre(){if(scene){sc.cast.forEach(d=>d.busy=0);scene=sc=null}M=null;big();$('alert').hidden=true;cat=null;sock=0;says.forEach(o=>o.s=0);for(const d of ALL){d.job=null;d.busy=0;d.a=1;d.clip=0;if(['tina','caja','cama2'].includes(d.on)){d.on=null;d.y=floorY(d)}if(['agua','carro'].includes(d.on)){d.on=null;if(d.x>190)d.x=150;d.y=floorY(d)}}if(ball.live||ball.hold){ball.live=ball.hold=0;ball.x=150;ball.y=774}}
+function libre(){bulla=0;if(scene){sc.cast.forEach(d=>d.busy=0);scene=sc=null}M=null;big();$('alert').hidden=true;cat=null;sock=0;says.forEach(o=>o.s=0);for(const d of ALL){d.job=null;d.busy=0;d.a=1;d.clip=0;if(['tina','caja','cama2'].includes(d.on)){d.on=null;d.y=floorY(d)}if(['agua','carro'].includes(d.on)){d.on=null;if(d.x>190)d.x=150;d.y=floorY(d)}}if(ball.live||ball.hold){ball.live=ball.hold=0;ball.x=150;ball.y=774}}
 function fin(){game=null;big();$('race').hidden=true;bub=[];next=3;ALL.forEach(d=>{d.busy=0;d.job=null;d.clip=0});botones();save()}
 /* momento ganado en un juego */
 function premio(id,d,s=7){const k=KM[id];sc={...k,cast:[d]};d.busy=1;d.job=null;scene=shot(id,d,s);scene.next();follow=d}
@@ -237,10 +240,10 @@ function botones(){$('acts').querySelectorAll('button').forEach(b=>b.disabled=b.
 $('acts').onclick=e=>{if(e.target.id=='son'){S.mute=!S.mute;vol();sonBtn();save();return}const k=e.target.closest('button')?.dataset.a;if(!k||game&&k!='Música')return;if(scene&&sc.id=='paz'&&k!='Silbar')return toast('¡Primero separa a Pepo y Tofy!');try{A[k]()}finally{botones()}};
 /* tonada original */
 const MEL=[659,784,880,784,659,587,659,0,523,587,659,784,659,587,523,0,440,523,587,659,587,523,440,0,523,659,587,523,440,392,440,0];
-function stepExtra(dt){foley(dt);atiende();shake-=dt;if(alT>0&&(alT-=dt)<=0)$('alert').hidden=true;if(cat){cat.t=cat.go?cat.t+dt:0;if(cat.t>2)cat=null}
+function stepExtra(dt){bulla-=dt;foley(dt);atiende();shake-=dt;if(alT>0&&(alT-=dt)<=0)$('alert').hidden=true;if(cat){cat.t=cat.go?cat.t+dt:0;if(cat.t>2)cat=null}
  if(dance>0){dance-=dt;if((mus-=dt)<=0){mus+=.17;const n=MEL[beat%32];if(n)tone(n,n,.15,'square',.035);if(beat%4==0)tone(130,60,.12,'triangle',.14);if(beat%4==2)tone(MEL[beat%32]/4||110,110,.1,'triangle',.08);beat++;if(beat%6==0)ALL.forEach(d=>puff(d,'note'))}}
- if(car.out){if(car.x<480)car.x=Math.min(480,car.x+dt*(20+car.x));else if((car.t-=dt)<=0&&!game&&!(scene&&sc.cast.includes(Tofy))&&!ball.live&&!Tofy.busy){car.out=0;car.back=1;bocina();motor(3,1);alerta('¡Ya llegó el carro!',Tofy,4)}}
- else if(car.x>0){car.x=Math.max(0,car.x-dt*(16+car.x));if(car.x==0&&car.back){car.back=0;if(!scene&&!game&&!Tofy.busy){gain(5);const k=KM.carro;sc=k;Tofy.busy=1;Tofy.job=null;scene=(function*(){yield*go(Tofy,4,150,3);Tofy.fl=1;Tofy.pose='happy';bark(Tofy);say(Tofy,'¡Volvieron!');puff(Tofy,'heart',5);yield*shot('carro',Tofy,9)})();scene.next()}}}
+ if(car.out){if(car.x<480)car.x=Math.min(480,car.x+dt*(20+car.x));else if((car.t-=dt)<=0&&!game&&!pend&&!(scene&&['paz','media'].includes(sc.id))&&!ball.live&&Tofy.busy!=2){car.out=0;car.back=1;bocina();motor(3,1);libre();play(KM.carro);alerta('¡Ya llegó el carro!',Tofy,4)}}
+ else if(car.x>0){car.x=Math.max(0,car.x-dt*(16+car.x));if(car.x==0&&car.back){car.back=0;gain(5)}}
  game?.step(dt);
  if(follow){aim=look(follow.y);aimX=limX(follow.x+follow.fl*10-W/2)}if(aimX!=null){const q=aimX-camX;camX+=q*Math.min(1,dt*(follow?5:7));if(!follow&&Math.abs(q)<.6){camX=aimX;aimX=null}}camX=limX(camX);if(aim!=null){const q=aim-cam;cam+=q*Math.min(1,dt*(follow?5:7));if(!follow&&Math.abs(q)<.6){cam=aim;aim=null}}cam=lim(cam);
  const a0=aqui(),f=seen(),k=f+'.'+a0+ALL.map(d=>d.on=='oculta'?9:d.room).join('');if(k!=seenF){seenF=k;const c=CU[f],L=c.filter(q=>cen(q[1])<cen(c[a0][1])-9).pop(),Rr=c.find(q=>cen(q[1])>cen(c[a0][1])+9);for(const[el,q,t]of[[$('izq'),L,q=>'‹ '+q[0]],[$('der'),Rr,q=>q[0]+' ›']]){el.hidden=!q;if(q){el.textContent=t(q);el.onclick=()=>{if(game?.lock)return;follow=null;aim=look(LANE[f]);aimX=limX(q[1]-W/2)}}}[...$('piso').children].forEach((b,i)=>{b.className=i==f?'on':'';b.lastElementChild.innerHTML=ALL.filter(d=>d.room==i&&d.on!='oculta').map(d=>`<u style="background:${COLR[d.n]}"></u>`).join('')})}}
