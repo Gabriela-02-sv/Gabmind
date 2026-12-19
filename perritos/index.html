@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>La casa de los cuatro</title>
+<meta name="description" content="Una casita en pixel art con cuatro perritos.">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f6f78">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mis perritos">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;900&family=Pixelify+Sans:wght@600;700&display=swap">
+<style>
+/* una sola paleta: la luz del juego cambia con la hora real */
+:root{--sa:env(safe-area-inset-top,0px);color-scheme:light;--ink:#2a1a22;--card:#fff4dc;--soft:#f0d9ae;--wood:#7d4425;--hi:#d99a5b;--red:#b5213f;--teal:#1f6f78}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#7fc8de;color:var(--ink);font:700 16px/1.4 Nunito,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+h1,h2,h3,.px{font-family:"Pixelify Sans",Nunito,sans-serif;font-weight:700;line-height:1.1;margin:0}
+button{font:900 15px/1.15 Nunito,sans-serif;color:var(--ink);background:var(--soft);border:3px solid var(--ink);min-height:44px;padding:8px 14px;cursor:pointer;box-shadow:inset 0 -4px 0 #0002,inset 0 3px 0 #fff8}
+button:active{transform:translateY(2px)}button:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.go{background:var(--red);color:#fff;box-shadow:inset 0 -4px 0 #0004,inset 0 3px 0 #fff4}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#g{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:manipulation}
+#top{position:fixed;z-index:2;top:calc(8px + var(--sa));left:0;right:0;margin:auto;width:min(100% - 16px,540px);display:flex;gap:8px;align-items:stretch}
+#top>div{background:var(--card);border:3px solid var(--ink);padding:5px 10px;box-shadow:inset 0 -3px 0 #0001}
+#now{flex:1}#now h1{font-size:17px;color:var(--red)}#now p{margin:0;font-size:13px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hp{display:flex;align-items:center;gap:6px;font-size:20px}
+.h{width:18px;height:16px;flex:none;display:inline-block;background:var(--red);clip-path:polygon(12% 0,38% 0,38% 12%,62% 12%,62% 0,88% 0,88% 12%,100% 12%,100% 50%,88% 50%,88% 62%,76% 62%,76% 75%,62% 75%,62% 88%,38% 88%,38% 75%,24% 75%,24% 62%,12% 62%,12% 50%,0 50%,0 12%,12% 12%)}
+#bar{position:fixed;z-index:2;bottom:0;left:0;right:0;background:var(--wood);border-top:3px solid var(--ink);box-shadow:inset 0 4px 0 var(--hi);padding:10px 8px max(8px,env(safe-area-inset-bottom))}
+#bar div{max-width:540px;margin:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) 76px repeat(2,minmax(0,1fr));gap:6px;align-items:center}
+#bar button{padding:4px 2px;font-size:14px}
+#foto{height:60px;margin-top:-22px;background:#fff4dc;position:relative}#foto.on{background:#f7c83c;animation:pu .7s infinite alternate}
+#foto svg{width:34px;height:28px;display:block;margin:auto}@keyframes pu{to{transform:translateY(-4px)}}
+.say{position:fixed;z-index:1;left:0;top:0;pointer-events:none;background:#fff;border:2px solid var(--ink);padding:1px 8px;font-size:15px;white-space:nowrap}
+#cam{position:fixed;z-index:1;left:0;top:0;padding:4px 10px;background:#f7c83c;font-size:14px}
+#toast{position:fixed;z-index:4;left:50%;bottom:204px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 14px;max-width:88%;width:max-content;text-align:center;font-size:15px}
+#pola{position:fixed;z-index:4;left:50%;top:24%;background:#fff;border:3px solid var(--ink);padding:10px 10px 12px;text-align:center;width:230px;margin-left:-115px;transform:rotate(-3deg);pointer-events:none;animation:in .35s}
+#pola img{width:100%;image-rendering:pixelated;display:block;margin-bottom:8px;background:#222;max-height:220px;object-fit:contain}#pola h2{font-size:21px}#pola p{margin:2px 0 0;color:var(--red)}@keyframes in{from{transform:translateY(60px) rotate(6deg) scale(.7)}}
+#fl{position:fixed;inset:0;z-index:3;background:#fff;opacity:0;pointer-events:none}#fl.x{animation:fl .4s}@keyframes fl{from{opacity:.9}}
+#nv{display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:15px}#nv i{display:block;height:8px;border:2px solid var(--ink);background:#fff}#nv b{display:block;height:100%;width:0;background:var(--teal)}
+#piso{position:fixed;z-index:2;top:calc(66px + var(--sa));left:0;right:0;margin:auto;width:min(100% - 16px,540px);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+#piso button{padding:3px 2px;font-size:14px;min-height:44px;background:var(--card)}#piso .on{background:var(--teal);color:#fff}#piso span{display:flex;justify-content:center;gap:3px;height:9px;margin-top:2px}#piso u{width:9px;height:9px;border:1.5px solid var(--ink)}
+#acts{display:flex;gap:6px;overflow-x:auto;max-width:540px;margin:0 auto 24px;scrollbar-width:none}#acts::-webkit-scrollbar{display:none}#bar #acts button{flex:none;padding:4px 12px;background:var(--teal);color:#fff;box-shadow:inset 0 -4px 0 #0003,inset 0 3px 0 #fff3}#bar #acts button:disabled{opacity:.5}
+#alert{position:fixed;z-index:3;top:calc(118px + var(--sa));left:0;right:0;margin:auto;width:min(100% - 24px,440px);display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--red);color:#fff;border:3px solid var(--ink);padding:6px 6px 6px 12px;animation:pu .35s 6 alternate}
+#big{position:fixed;z-index:4;left:0;right:0;margin:auto;bottom:200px;width:min(80%,340px);min-height:76px;font-size:22px;touch-action:none}
+.lado{position:fixed;z-index:2;bottom:150px;background:var(--card);padding:6px 10px;font-size:14px}#izq{left:8px}#der{right:8px}
+#race{position:fixed;z-index:3;top:calc(118px + var(--sa));left:0;right:0;margin:auto;width:min(100% - 24px,440px);background:var(--card);border:3px solid var(--ink);padding:8px 12px}#race p{margin:2px 0;display:grid;grid-template-columns:52px 1fr;align-items:center}#race i{height:12px;border:2px solid var(--ink);background:#fff}#race b{display:block;height:100%;width:0;background:#f7c83c}#race p+p b{background:#76918d}
+</style>
+<canvas id="g" role="img" aria-label="Casa en pixel art con Luna, Pepo, Tofy y Caramelo"></canvas>
+<div id="top"><div id="now"><h1>La casa de los cuatro</h1><p id="txt" aria-live="off">Cargando la casita…</p></div><div id="nv" class="px"><span id="lv">Nv 1</span><i><b id="xp"></b></i></div><div id="hp" class="px" aria-label="Corazones"><i class="h"></i><span id="hn">0</span></div></div>
+<div id="piso" role="group" aria-label="Pisos"></div>
+<div id="alert" hidden><span></span><button>Ver</button></div><div id="race" hidden><p>Luna<i><b></b></i></p><p>Pepo<i><b></b></i></p></div><button id="big" class="go" hidden></button>
+<button id="izq" class="lado" hidden></button><button id="der" class="lado" hidden></button>
+<div id="says"></div><button id="cam" hidden>¡Foto!</button>
+<div id="toast" role="status" hidden></div><div id="pola" hidden></div><div id="fl"></div>
+<nav id="bar"><section id="acts" aria-label="Acciones"></section><div><button data-p="album">Álbum</button><button data-p="retos">Retos</button><button id="foto" aria-label="Tomar foto"><svg viewBox="0 0 17 14" shape-rendering="crispEdges"><path d="M5 0h7v2h5v12H0V2h5z" fill="#2a1a22"/><path d="M6 4h5v1h1v5h-1v1H6v-1H5V5h1z" fill="#8fd3e0"/><path d="M6 5h2v2H6z" fill="#fff"/><path d="M13 4h2v1h-2z" fill="#b5213f"/></svg></button><button data-p="casa">Adornos</button><button data-p="perros">Perritos</button></div></nav>
+<style>
+#sheet{position:fixed;z-index:6;left:0;right:0;bottom:0;margin:auto;width:min(100%,560px);max-height:84%;overflow:auto;background:var(--card);border:3px solid var(--ink);border-bottom:0;padding:16px 16px max(18px,env(safe-area-inset-bottom));box-shadow:inset 0 4px 0 #fff}
+#shade{position:fixed;inset:0;z-index:5;background:#1a1018aa}
+#sheet header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}#sheet h2{font-size:28px}#sheet p{margin:0 0 12px}
+.al{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.al div{background:#fff;border:2px solid var(--ink);padding:5px 5px 7px;font-size:13px;line-height:1.2}.al b{display:block;font-weight:900}
+.al img,.al span{display:grid;place-items:center;width:100%;aspect-ratio:4/3;object-fit:contain;image-rendering:pixelated;background:#2a1a22;color:#f7c83c;font:700 26px "Pixelify Sans",sans-serif;margin-bottom:5px}.al .no{background:var(--soft)}
+.li{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:2px solid var(--soft)}.li canvas,.li img{width:72px;height:72px;object-fit:contain;image-rendering:pixelated}.li h3{font-size:20px}.li p{margin:0!important;font-size:14px;line-height:1.3}.li .g{border:2px solid var(--ink)}
+.li small{display:flex;gap:2px;margin-top:4px}.li small .h{transform:scale(.8)}.li small .o{background:#d9c196}
+.re{padding:10px 0;border-top:2px solid var(--soft)}.re i{display:block;height:14px;border:2px solid var(--ink);margin-top:6px;background:linear-gradient(var(--teal),var(--teal)) 0/var(--w) 100% no-repeat #fff}
+.two{display:flex;gap:10px;margin-top:12px}.two button{flex:1}
+.nom{display:block;margin-bottom:12px;font-size:15px}.nom input{display:block;width:100%;min-height:46px;margin-top:4px;padding:8px 12px;border:3px solid var(--ink);background:#fff;color:var(--ink);font:700 17px Nunito,sans-serif;border-radius:0;-webkit-user-select:text;user-select:text}
+@media(max-width:370px){.li{grid-template-columns:56px minmax(0,1fr) auto}.li canvas,.li img{width:56px;height:56px}}
+</style>
+<div id="shade" hidden></div><section id="sheet" role="dialog" aria-modal="true" hidden></section>
+<script src="arte.js"></script>
+<script src="juego.js"></script>
+</body></html>
