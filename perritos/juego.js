@@ -39,7 +39,7 @@ function* idle(d){const sl=night()?.6:.16,q=R();
 /* ---------- globos, partículas, sonido ---------- */
 let says=[],fx=[];
 function say(d,t,s=1.8){says=says.filter(o=>{if(o.d==d)o.el.remove();return o.d!=d});const el=document.createElement('div');el.className='say px';el.textContent=t;$('says').append(el);says.push({d,s,el})}
-const BM={heart:['.##.##.','#######','#######','.#####.','..###..','...#...'],note:['..###','..#.#','..#..','###..','###..'],z:['####','..#.','.#..','####'],bee:['.##.','#yy#','y##y','#yy#'],star:['..#..','.###.','#####','.###.','.#.#.']},BC={heart:'#e23b5a',note:'#fff4dc',z:'#ffffff',bee:'#2a1a22',star:'#f7c83c'};
+const BM={heart:['.##.##.','#######','#######','.#####.','..###..','...#...'],note:['..###','..#.#','..#..','###..','###..'],z:['####','..#.','.#..','####'],bee:['.##.','#yy#','y##y','#yy#'],star:['..#..','.###.','#####','.###.','.#.#.'],polvo:['..###..','.#####.','#######','#######','.##.##.']},BC={heart:'#e23b5a',note:'#fff4dc',z:'#ffffff',bee:'#2a1a22',star:'#f7c83c',polvo:'#e8dcc4'};
 const puff=(d,k,n=1)=>{for(let i=0;i<n;i++)fx.push({k,x:d.x+d.fl*12+rnd(-12,12),y:d.y-(d.pose=='sleep'||d.pose=='lie'?38:64)*(d==Luna?.75:1),vx:rnd(-6,6),vy:rnd(-20,-12),t:rnd(1,1.7)})};
 let ac;const tone=(a,b,t,ty='square',v=.05,w=0)=>{if(S.mute||!ac||!out)return;const o=ac.createOscillator(),q=ac.createGain(),n=ac.currentTime+w;o.type=ty;o.frequency.setValueAtTime(a,n);o.frequency.exponentialRampToValueAtTime(b,n+t);q.gain.setValueAtTime(v,n);q.gain.exponentialRampToValueAtTime(.001,n+t);o.connect(q).connect(out);o.start(n);o.stop(n+t)};
 /* sonidos: todo se sintetiza aquí, sin archivos de audio */
@@ -81,7 +81,7 @@ let amb=3;function foley(dt){for(const d of ALL){if((d.fo=(d.fo||R()*2)-dt)>0)co
  if((amb-=dt)<0&&!(dance>0)){const x={x:camX+rnd(0,W)};if(night()){amb=rnd(.9,2.4);for(let i=0;i<3;i++)voz(x,{w:i*.075,dur:.05,puro:1,f:[[0,4300],[1,4200]],res:[[4300,2,1]],v:.022})}else{amb=rnd(2.5,7);const p=rnd(2300,3400),n=2+(R()*4|0);for(let i=0;i<n;i++)voz(x,{w:i*.13,dur:.09,puro:1,f:[[0,p],[.5,p*rnd(1.1,1.35)],[1,p*.95]],res:[[p,1,1]],v:.035})}}}
 const ding=()=>{tone(660,660,.1,'triangle',.08);tone(990,990,.2,'triangle',.08,.1)};
 /* ---------- momentos del álbum ---------- */
-let M=null;let bulla=0,taps=0,cat=null,sock=0,caught=0,dance=0,game=null,bub=[],car={x:0,out:0,t:0};
+let M=null;let bulla=0,aMano=0,taps=0,cat=null,sock=0,caught=0,dance=0,game=null,bub=[],car={x:0,out:0,t:0};
 function* shot(id,d,s){M={id,d,t:s};while(M&&M.id==id&&M.t>0)M.t-=yield;M=null}
 const ev=function*(f,s,n){for(let i=0;i<n;i++){f();yield*wait(s)}};
 const K=[
@@ -103,8 +103,12 @@ const K=[
 ['abuelito','Siesta de abuelito',1,[Caramelo],'Pasa casi todo el día',function*(){yield*toCama(Caramelo);Caramelo.pose='sleep';yield*shot('abuelito',Caramelo,8)}],
 ['paseo','Paseo sin apuro',2,[Caramelo],'Hoy Caramelo se animó a caminar',function*(){yield*go(Caramelo,4,90,1.6);M={id:'paseo',d:Caramelo,t:20};yield*go(Caramelo,4,170,1);Caramelo.pose='happy';yield*shot('paseo',Caramelo,4)}],
 ['compania','Buena compañía',1,[Luna,Caramelo],'Luna acompaña al mayor de la casa',function*(){yield*par(toCama(Caramelo,2),go(Luna,4,150,2));Caramelo.pose='lie';Luna.fl=1;Luna.pose='lie';puff(Luna,'heart',2);yield*shot('compania',Luna,8)}],
-['paz','Luna pone paz',3,[Pepo,Tofy,Luna],'Si Pepo baja al 1er piso, ¡sepáralos!',function*(){alerta('¡Pepo está bajando al 1er piso!',Pepo);yield*par(go(Pepo,3,186,2.2),go(Tofy,3,58,2));Pepo.fl=-1;Tofy.fl=1;Pepo.pose=Tofy.pose='bow';grune(Pepo,1.6);grune(Tofy,1.4,.4);yield*wait(.9);taps=0;big('¡Ya, ya! Sepáralos',()=>{taps++;tone(500,300,.06)});let t=8,g=0;while(taps<12&&t>0){const dt=yield;t-=dt;if((g-=dt)<0){g=1.5;const gr=R()<.5;say(gr?Pepo:Tofy,'¡Grrrr!',1.3);say(gr?Tofy:Pepo,'¡GUAU!',1.3);pelea(1.5);shake=.45}info(`¡Toca rápido! ${taps} de 12`)}
- big();const w=taps>=12;if(w){gime(Tofy,.2);gime(Pepo,.5);gain(15);toast('¡Los separaste a tiempo! +15');ding()}else{pelea(1.4,1.5);shake=.6;toast('¡Uy! Luna vino a poner orden')};yield*par(go(Luna,3,124,4));Luna.pose='happy';say(Luna,w?'¡Eso!':'¡Ya, ya!',3);Pepo.pose=Tofy.pose='sit';puff(Luna,'heart',4);yield*shot('paz',Luna,9);yield*par(go(Pepo,2,420,2.2),go(Tofy,4,120,1.5))}],
+['paz','Luna pone paz',3,[Pepo,Tofy,Luna],'Si Pepo baja al 1er piso, ¡sepáralos!',function*(){alerta('¡Pepo está bajando al 1er piso!',Pepo);Luna.busy=2;Luna.job=(function*(){yield*go(Luna,3,420,3);Luna.fl=-1;Luna.pose='sit';yield*wait(60)})();Luna.job.next();yield*par(go(Pepo,3,186,2.2),go(Tofy,3,58,2));Pepo.fl=-1;Tofy.fl=1;Pepo.pose=Tofy.pose='bow';grune(Pepo,1.6);grune(Tofy,1.4,.4);yield*wait(.9);taps=0;big('¡Ya, ya! Sepáralos',()=>{taps++;tone(500,300,.06)});const man=aMano;aMano=0;let t=man?14:10,g=0,c=0,hit=0,fz=1;while(taps<12&&t>0){const dt=yield;t-=dt;c+=dt;if((g-=dt)<0){g=1.5;const gr=R()<.5;say(gr?Pepo:Tofy,pick(['¡Grrrr!','¡GRRR!']),1.2);say(gr?Tofy:Pepo,pick(['¡GUAU!','¡GUAU GUAU!']),1.2);pelea(1.5)}
+  /* se tantean, se lanzan, chocan y retroceden */
+  const q=c%1.6,k=q<.5?0:q<.72?(q-.5)/.22:q<1?1:Math.max(0,1-(q-1)/.45);if(q<.5){if(hit){hit=0;fz=rnd(.8,1.1)}Pepo.pose=c%3.2<1.6?'howl':'bow';Tofy.pose=c%3.2<1.6?'bow':'howl'}else Pepo.pose=Tofy.pose='run';
+  if(k==1&&!hit){hit=1;shake=.4;tarasca(Pepo);tarasca(Tofy,.1);for(let i=0;i<26;i++)fx.push({k:i%6?'polvo':'star',x:118+rnd(-26,26),y:Tofy.y-rnd(2,62),vx:rnd(-46,46),vy:rnd(-34,8),t:rnd(.35,.9)})}
+  const j=k==1?Math.sin(c*55)*2.5:0;Pepo.x=186-30*k*fz+j;Tofy.x=58+30*k*fz-j;Pepo.fl=-1;Tofy.fl=1;info(`¡Toca rápido! ${taps} de 12`)}Pepo.pose=Tofy.pose='bow'
+ big();const w=taps>=12;if(w){gime(Tofy,.2);gime(Pepo,.5);const pr=man?5:15;gain(pr);toast(`¡Los separaste a tiempo! +${pr}`);ding()}else{pelea(1.4,1.5);shake=.6;toast('¡Uy! Luna vino a poner orden')};Luna.busy=1;Luna.job=null;yield*go(Luna,3,124,4);Luna.fl=1;Luna.pose='happy';say(Luna,w?'¡Eso!':'¡Ya, ya!',3);Pepo.x=186;Tofy.x=58;Pepo.pose=Tofy.pose='sit';puff(Luna,'heart',4);yield*shot('paz',Luna,9);yield*par(go(Pepo,2,420,2.2),go(Tofy,4,120,1.5))}],
 ['duo','Dúo a distancia',3,[Pepo,Tofy],'De noche, uno arriba y otro abajo',function*(){yield*par(go(Pepo,0,120,2),go(Tofy,4,120,1.5));Pepo.pose=Tofy.pose='howl';M={id:'duo',d:Pepo,t:12};yield*ev(()=>{howl(Pepo);puff(Pepo,'note',2);puff(Tofy,'note',2)},1.7,6);yield*shot('duo',Pepo,2)},night],
 ['todos','Todos dormiditos',3,ALL,'Tarde en la noche, si tienes suerte',function*(){yield*par(toBed(Pepo),toSofa(Luna),go(Tofy,4,104,1.6),toCama(Caramelo,1.5));ALL.forEach(d=>d.pose='sleep');yield*shot('todos',Luna,14)},()=>hour()>=20||hour()<6],
 ['arbolito','Navidad en la sala',2,[Luna],'Necesitas el arbolito',function*(){yield*go(Luna,3,104,2);Luna.fl=-1;Luna.pose='wag';yield*shot('arbolito',Luna,8)},()=>S.dec.arbol==1],
@@ -216,6 +220,7 @@ function fin(){game=null;big();$('race').hidden=true;bub=[];next=3;ALL.forEach(d
 /* momento ganado en un juego */
 function premio(id,d,s=7){const k=KM[id];sc={...k,cast:[d]};d.busy=1;d.job=null;scene=shot(id,d,s);scene.next();follow=d}
 const A={
+'Pepo baja al 1er piso'(){libre();aMano=1;play(KM.paz);follow=Pepo},
 Silbar(){tone(900,1800,.25,'sine',.1);tone(1800,1300,.3,'sine',.1,.26);const f=seen();let n=0;for(const d of ALL){if(d.busy)continue;const ok=d==Luna||(d==Pepo?f<3:f>2);if(ok){n++;d.txt='viene corriendo';d.job=(function*(){yield*go(d,f,Math.max(-50,Math.min(606,camX+W/2-72+d.i*48)),d==Caramelo?2.8:3.2);d.pose='happy';puff(d,'heart',2);yield*wait(4)})();d.job.next()}else say(d,'¡Guau!')}toast(n?`Van hacia ${cuarto(f,camX+W/2)}`:'Todos están ocupados')},
 Ladrar(){const v=ALL.filter(vis);if(!v.length)return toast('Aquí no hay nadie. Busca a tus perritos');v.forEach((d,i)=>{bark(d,i*.28);say(d,'¡Guau!',1.2)});const f=ALL.filter(d=>!vis(d)&&d.pose!='sleep');f.forEach((d,i)=>ladra(d,1.2+i*.35))},
 Pelota(){piso(4);setTimeout(()=>ball.live||kick(ball.x+rnd(-4,4)),650)},
